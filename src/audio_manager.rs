@@ -1,13 +1,13 @@
 use godot::classes::{AudioServer, AudioStream, AudioStreamPlayer, FileAccess, Node};
 use godot::prelude::*;
-use kokoro_dsp::{AudioEffect, Biquad, Chorus, Compressor, Delay, Gain, Limiter, Reverb};
-use kokoro_engine::{
+use kokoro::dsp::{AudioEffect, Biquad, Chorus, Compressor, Delay, Gain, Limiter, Reverb};
+use kokoro::engine::{
     AudioObjectId, BankUpdate, ClipDefinition, ConcurrencyMode, ConcurrencySettings, EngineConfig,
     EngineControl, EngineError, EventDefinition, EventInstanceId, EventParameters, LoadMode,
     LoopMode, PlayOptions, RtpcBinding, RtpcTarget, SelectionMode, SpatialSettings, create_engine,
 };
-use kokoro_spatial::{AttenuationModel, SpatialConfig};
-use kokoro_types::{AudioConfig, BusId, EmitterId, VoiceHandle};
+use kokoro::spatial::{AttenuationModel, SpatialConfig};
+use kokoro::types::{AudioConfig, BusId, EmitterId, VoiceHandle};
 
 use crate::audio_event::{AudioBank, AudioEvent};
 use crate::audio_stream::MiddlewareAudioStream;
@@ -196,7 +196,7 @@ impl INode for KokoroAudioManager {
             control.maintain();
             while let Some(emitter) = self.retired_emitters.last().copied() {
                 match control.destroy_emitter(emitter) {
-                    Err(kokoro_engine::EngineError::CommandQueueFull) => break,
+                    Err(kokoro::engine::EngineError::CommandQueueFull) => break,
                     _ => {
                         self.retired_emitters.pop();
                     }
@@ -378,7 +378,7 @@ impl KokoroAudioManager {
         policy: i32,
         grid: i64,
     ) -> i64 {
-        use kokoro_engine::LatePolicy;
+        use kokoro::engine::LatePolicy;
         let Some(c) = &self.control else {
             return 0;
         };
@@ -654,7 +654,7 @@ impl KokoroAudioManager {
         };
         if let Some(control) = &self.control {
             match control.destroy_emitter(emitter) {
-                Err(kokoro_engine::EngineError::CommandQueueFull) => {
+                Err(kokoro::engine::EngineError::CommandQueueFull) => {
                     self.retired_emitters.push(emitter)
                 }
                 Err(err) => godot_error!("Kokoro: destroy_emitter failed: {err}"),
@@ -985,7 +985,7 @@ impl KokoroAudioManager {
         self.control.as_ref().is_some_and(|c| {
             report(
                 "set_mix_weight",
-                c.set_mix_weight(kokoro_engine::MixStateId(id as u64), weight, fade_ms),
+                c.set_mix_weight(kokoro::engine::MixStateId(id as u64), weight, fade_ms),
             )
         })
     }
@@ -994,7 +994,7 @@ impl KokoroAudioManager {
         self.control.as_ref().is_some_and(|c| {
             report(
                 "pop_mix_state",
-                c.pop_mix_state(kokoro_engine::MixStateId(id as u64), fade_ms),
+                c.pop_mix_state(kokoro::engine::MixStateId(id as u64), fade_ms),
             )
         })
     }
@@ -1163,7 +1163,7 @@ impl KokoroAudioManager {
         self.retired_emitters.clear();
     }
 
-    fn add_effect(&self, bus: &str, effect: Box<dyn kokoro_dsp::AudioEffect>) {
+    fn add_effect(&self, bus: &str, effect: Box<dyn kokoro::dsp::AudioEffect>) {
         let Some(control) = &self.control else {
             return;
         };

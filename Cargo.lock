@@ -119,11 +119,43 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "hound"
+version = "3.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
+
+[[package]]
+name = "kokoro"
+version = "0.3.0"
+source = "git+https://github.com/xmimu/kokoro.git?tag=v0.3.0#fb5fd13c7456144007d2b8fc3a8058d12358dfd0"
+dependencies = [
+ "kokoro-assets",
+ "kokoro-backend",
+ "kokoro-decoder",
+ "kokoro-dsp",
+ "kokoro-engine",
+ "kokoro-mixer",
+ "kokoro-spatial",
+ "kokoro-types",
+]
+
+[[package]]
 name = "kokoro-assets"
 version = "0.3.0"
 source = "git+https://github.com/xmimu/kokoro.git?tag=v0.3.0#fb5fd13c7456144007d2b8fc3a8058d12358dfd0"
 dependencies = [
  "kokoro-decoder",
+ "kokoro-types",
+ "thiserror",
+]
+
+[[package]]
+name = "kokoro-backend"
+version = "0.3.0"
+source = "git+https://github.com/xmimu/kokoro.git?tag=v0.3.0#fb5fd13c7456144007d2b8fc3a8058d12358dfd0"
+dependencies = [
+ "hound",
+ "kokoro-engine",
  "kokoro-types",
  "thiserror",
 ]
@@ -166,12 +198,7 @@ name = "kokoro-godot"
 version = "0.3.0"
 dependencies = [
  "godot",
- "kokoro-assets",
- "kokoro-decoder",
- "kokoro-dsp",
- "kokoro-engine",
- "kokoro-spatial",
- "kokoro-types",
+ "kokoro",
 ]
 
 [[package]]

@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use godot::classes::native::AudioFrame;
 use godot::classes::{AudioStream, AudioStreamPlayback, IAudioStream, IAudioStreamPlayback};
 use godot::prelude::*;
-use kokoro_engine::EngineRenderer;
+use kokoro::engine::EngineRenderer;
 
 /// Custom Godot `AudioStream` that owns the renderer half of the Kokoro engine
 /// until Godot instantiates a playback.
