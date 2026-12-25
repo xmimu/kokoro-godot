@@ -1,0 +1,53 @@
+# 迁移说明
+
+Kokoro 的 Godot 4 GDExtension 适配层已从核心仓库拆分到本仓库（`kokoro-godot`）。核心仓库只保留引擎无关的 Runtime 与 C ABI。
+
+## 路径变化
+
+| 旧位置（核心仓库） | 新位置（本仓库） |
+| --- | --- |
+| `crates/kokoro-godot/src/` | `src/` |
+| `examples/godot-demo/` | `demo/` |
+| `docs/GODOT.md` | `docs/GODOT.md` |
+| `examples/godot-demo/build.sh` | `tools/build.sh` |
+| `examples/godot-demo/build.ps1` | `tools/build.ps1` |
+| `examples/godot-demo/addons/kokoro/` | `addons/kokoro/` |
+| `examples/godot-demo/bin/`（动态库） | `addons/kokoro/bin/`（动态库；Demo 构建时同步到 `demo/addons/kokoro/bin/`） |
+
+## 依赖变化
+
+本仓库不再使用核心仓库的 workspace 路径依赖，而是固定到核心的版本化 tag：
+
+```toml
+[dependencies]
+godot = { version = "0.5", features = ["api-4-5"] }
+kokoro = { git = "https://github.com/xmimu/kokoro.git", tag = "v0.3.0", default-features = false }
+```
+
+- 只依赖门面 crate `kokoro`，通过 `kokoro::engine`、`kokoro::dsp`、`kokoro::spatial`、`kokoro::types` 等公开模块访问核心 API。
+- `default-features = false` 关闭默认的 `cpal` 特性；GDExtension 由 Godot 的 `AudioServer` 驱动渲染，不需要 CPAL 后端。
+- 升级核心版本时同步修改 tag，并在 `docs/RELEASING.md` 中维护兼容矩阵。
+
+## 插件安装变化
+
+- 可分发插件目录位于仓库根部 `addons/kokoro/`，包含 `kokoro.gdextension`、`audio_manager.gd` 与 `bin/`。
+- `.gdextension` 平台库路径改为 `res://addons/kokoro/bin/...`。
+- 运行 `./tools/build.sh` 或 `./tools/build.ps1` 会：
+  1. 编译 `kokoro-godot`；
+  2. 将动态库放入 `addons/kokoro/bin/`；
+  3. 同步插件到 `demo/addons/kokoro/`（该生成目录不提交）；
+  4. 确保 `demo/.godot/extension_list.cfg` 包含 `res://addons/kokoro/kokoro.gdextension`。
+- `demo/project.godot` 的 Autoload 路径仍为 `*res://addons/kokoro/audio_manager.gd`。
+
+## 保持不变
+
+- GDExtension 类名：`KokoroAudioManager`、`AudioEvent`、`AudioBank`、`KokoroAudioEmitter3D`、`KokoroAudioListener3D`。
+- Autoload 名：`AudioManager`。
+- 原有 GDScript API 名称与语义不变。
+
+## 从核心仓库升级的步骤
+
+1. 克隆本仓库，使用 `tools/build.sh` / `tools/build.ps1` 构建插件；
+2. 将 `addons/kokoro/` 复制到项目（或直接引用本仓库的 `addons/kokoro` 结构）；
+3. 若旧工程把 `.gdextension` 放在工程根目录，改为放到 `addons/kokoro/` 并更新库路径为 `res://addons/kokoro/bin/...`；
+4. 更新构建与 CI 命令：`examples/godot-demo/build.sh` → `tools/build.sh`，`--path examples/godot-demo` → `--path demo`。

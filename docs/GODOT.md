@@ -43,6 +43,8 @@ if ($LASTEXITCODE -ne 0) { throw "Godot import failed: $LASTEXITCODE" }
 
 Windows PowerShell 使用 `./tools/build.ps1`（默认 Debug，指定 `-Release` 可构建 Release）。`build.sh` 默认构建 Release。两种脚本都会把动态库输出到可分发目录 `addons/kokoro/bin/`，并同步到 `demo/addons/kokoro/`：
 
+> Godot 只能访问项目根 `demo/` 下的 `res://` 资源，不能直接引用仓库根部的 `addons/kokoro/`。因此构建脚本会把根 `addons/kokoro/` 复制同步到 `demo/addons/kokoro/`；该目录是生成目录，不提交 Git。修改插件时请修改根 `addons/kokoro/`，然后重新运行构建脚本同步。
+
 | 平台 | 输出文件 |
 | --- | --- |
 | macOS | `libkokoro_godot.dylib` |
@@ -338,16 +340,14 @@ func _on_shoot() -> void:
 - `scripts/demo_hud.gd`：HUD 面板构建与状态文本格式化；
 - `scripts/smoke_test.gd`：`--smoke-test` 自动验收逻辑。
 
-`main.gd` 在 `_ready()` 中：
+初始化流程：
 
-- 用 GDScript 创建 `Music.Loop`、`SFX.Shoot`（2 个 Clip 随机）、`SFX.Footstep`（按 `Surface` Switch 选片、`Speed` RTPC 驱动增益）、`SFX.Spatial`、`SFX.ActorLoop`（对象循环实例，`Speed` RTPC 驱动音高）五个事件并 `add_event`；
-- 给 Master 加 Limiter + Compressor、新建 `Reverb` Return Bus 并添加 Reverb、SFX 经 `set_bus_send` 发送到 Reverb、SFX 加 Lowpass、Music 加 Delay + Chorus，并演示运行时 `set_bus_effect_param`；
-- 给 Music 事件配置 RTPC 绑定 `MusicEnergy` → Gain，并在 `_process` 中实时改变 RTPC；Music 事件启用 `streaming = true`，演示后台解码 Streaming；
-- 设置全局 `Surface=Metal`、`Speed=0.2` 作为对象参数回退层；
-- `main.tscn` 提供实际 3D 场景：地面、环境光、方向光、四角支柱、左右两个发光 Actor 胶囊和脚下圆台、带辉光的青色移动 Emitter 球体，以及 Camera3D；
-- `main.gd` 将 `KokoroAudioListener3D` 挂到场景 Camera3D 上，将 `KokoroAudioEmitter3D` 挂到 `MovingEmitter` / `ActorA` / `ActorB` 场景节点上，并创建两个 Audio Object：Actor A（`Surface=Metal`、`Speed=0.75`、importance `+40`）与 Actor B（`Surface=Wood`、`Speed=0.35`、importance `-20`）；
-- `MovingEmitter` 节点每帧沿圆形轨道移动，Emitter 跟随其位置做空间化；
-- 创建 HUD Label 显示统计、对象参数、实例状态与操作提示；
+- `main.gd`：调用 `scripts/kokoro_audio_setup.gd` 注册事件与总线配置；从 `main.tscn` 获取 `Camera3D`、`Sun`、`MovingEmitter`、`ActorA`、`ActorB`，挂载 `KokoroAudioListener3D` 与各个 `KokoroAudioEmitter3D`；创建两个 Audio Object 并交给 `scripts/object_demo.gd` 管理；构建 HUD 并启动 Music 循环；
+- `scripts/kokoro_audio_setup.gd`：用 GDScript 创建 `Music.Loop`、`SFX.Shoot`（2 个 Clip 随机）、`SFX.Footstep`（按 `Surface` Switch 选片、`Speed` RTPC 驱动增益）、`SFX.Spatial`、`SFX.ActorLoop`（对象循环实例，`Speed` RTPC 驱动音高）五个事件并 `add_event`；给 Master 加 Limiter + Compressor、新建 `Reverb` Return Bus 并添加 Reverb、SFX 经 `set_bus_send` 发送到 Reverb、SFX 加 Lowpass、Music 加 Delay + Chorus，并演示运行时 `set_bus_effect_param`；给 Music 事件配置 RTPC 绑定 `MusicEnergy` → Gain 并启用 `streaming = true`；设置全局 `Surface=Metal`、`Speed=0.2` 作为对象参数回退层；
+- `main.tscn`：提供实际 3D 场景：地面、环境光、方向光、四角支柱、左右两个发光 Actor 胶囊和脚下圆台、带辉光的青色移动 Emitter 球体，以及 Camera3D；
+- `scripts/object_demo.gd`：创建 Actor A（`Surface=Metal`、`Speed=0.75`、importance `+40`）与 Actor B（`Surface=Wood`、`Speed=0.35`、importance `-20`），管理对象作用域的 Switch/RTPC/importance、实例覆盖、循环实例与销毁重建；
+- `scripts/demo_hud.gd`：创建 HUD 面板并显示统计、对象参数、实例状态与操作提示；
+- `main.gd::_process`：移动 `MovingEmitter`、更新 `MusicEnergy` RTPC、刷新 HUD；
 - 开始播放 Music 循环。
 
 操作：
