@@ -1,0 +1,149 @@
+use godot::prelude::*;
+
+/// Resource describing a Kokoro audio event.
+///
+/// Assign one or more clips (paths to WAV/OGG/FLAC files), a target bus, volume,
+/// pitch, selection strategy and optional spatial settings. `AudioManager`
+/// reads these resources on `_ready()`.
+#[derive(GodotClass)]
+#[class(base=Resource, init)]
+pub struct AudioEvent {
+    base: Base<Resource>,
+    /// Unique event name, for example `SFX.Gun.Fire`.
+    #[export]
+    #[init(val = GString::new())]
+    pub event_name: GString,
+    /// Clip file paths (`res://...` or `user://...`). WAV, OGG and FLAC are supported.
+    #[export]
+    #[init(val = PackedStringArray::default())]
+    pub clips: PackedStringArray,
+    /// Target bus name. Empty or `Master` routes to the master bus.
+    #[export]
+    #[init(val = GString::from("Master"))]
+    pub bus: GString,
+    /// Linear event volume.
+    #[export]
+    #[init(val = 1.0)]
+    pub volume: f32,
+    /// Pitch multiplier.
+    #[export]
+    #[init(val = 1.0)]
+    pub pitch: f32,
+    /// Loop playback until stopped.
+    #[export]
+    pub looping: bool,
+    /// Clip selection: 0 = single (first), 1 = random, 2 = weighted random.
+    #[export]
+    #[init(val = 1)]
+    pub selection_mode: i32,
+    /// Optional per-clip weights for weighted random selection.
+    #[export]
+    #[init(val = PackedFloat32Array::default())]
+    pub clip_weights: PackedFloat32Array,
+    /// Voice priority (0-255). Higher priority survives voice stealing.
+    #[export]
+    #[init(val = 128)]
+    pub priority: i32,
+    /// Maximum concurrent instances of this event (`0` = unlimited).
+    #[export]
+    pub max_instances: i32,
+    /// When `max_instances` is reached, steal the oldest instance instead of rejecting.
+    #[export]
+    pub steal_oldest: bool,
+    /// Enable 3D spatialization when played at a position or from an emitter.
+    #[export]
+    pub spatial: bool,
+    /// Distance at which attenuation starts.
+    #[export]
+    #[init(val = 1.0)]
+    pub min_distance: f32,
+    /// Distance at which the source becomes silent.
+    #[export]
+    #[init(val = 100.0)]
+    pub max_distance: f32,
+    /// Roll-off factor for inverse/exponential attenuation.
+    #[export]
+    #[init(val = 1.0)]
+    pub rolloff: f32,
+    /// Attenuation model: 0 = inverse distance, 1 = linear, 2 = exponential, 3 = none.
+    #[export]
+    pub attenuation_model: i32,
+    /// Fade-in time in milliseconds.
+    #[export]
+    pub fade_in_ms: f32,
+    /// Default fade-out time in milliseconds when stopped.
+    #[export]
+    #[init(val = 5.0)]
+    pub fade_out_ms: f32,
+    /// Random volume variation in `[0, 1]`.
+    #[export]
+    pub volume_randomization: f32,
+    /// Random pitch variation in semitones.
+    #[export]
+    pub pitch_randomization: f32,
+    /// Stream clips through a background decoder instead of decoding fully into memory.
+    #[export]
+    pub streaming: bool,
+    /// Minimum time between accepted plays of this event in milliseconds.
+    #[export]
+    pub cooldown_ms: f32,
+    /// Per-clip loop start frame (aligned with `clips`; 0 = asset start).
+    #[export]
+    #[init(val = PackedInt32Array::default())]
+    pub clip_loop_start_frames: PackedInt32Array,
+    /// Per-clip loop end frame (aligned with `clips`; <= 0 = asset end).
+    #[export]
+    #[init(val = PackedInt32Array::default())]
+    pub clip_loop_end_frames: PackedInt32Array,
+    /// Per-clip switch group names (aligned with `clips`; empty = no condition).
+    #[export]
+    #[init(val = PackedStringArray::default())]
+    pub clip_switch_groups: PackedStringArray,
+    /// Per-clip switch values (aligned with `clips`).
+    #[export]
+    #[init(val = PackedStringArray::default())]
+    pub clip_switch_values: PackedStringArray,
+    /// Per-clip state group names (aligned with `clips`; empty = no condition).
+    #[export]
+    #[init(val = PackedStringArray::default())]
+    pub clip_state_groups: PackedStringArray,
+    /// Per-clip state values (aligned with `clips`).
+    #[export]
+    #[init(val = PackedStringArray::default())]
+    pub clip_state_values: PackedStringArray,
+    /// RTPC parameter names (parallel arrays with the following RTPC fields).
+    #[export]
+    #[init(val = PackedStringArray::default())]
+    pub rtpc_parameters: PackedStringArray,
+    /// RTPC targets: 0 = gain, 1 = pitch, 2 = pan.
+    #[export]
+    #[init(val = PackedInt32Array::default())]
+    pub rtpc_targets: PackedInt32Array,
+    /// Lower bound of each RTPC input range.
+    #[export]
+    #[init(val = PackedFloat32Array::default())]
+    pub rtpc_input_min: PackedFloat32Array,
+    /// Upper bound of each RTPC input range.
+    #[export]
+    #[init(val = PackedFloat32Array::default())]
+    pub rtpc_input_max: PackedFloat32Array,
+    /// Output value at the lower input bound.
+    #[export]
+    #[init(val = PackedFloat32Array::default())]
+    pub rtpc_output_min: PackedFloat32Array,
+    /// Output value at the upper input bound.
+    #[export]
+    #[init(val = PackedFloat32Array::default())]
+    pub rtpc_output_max: PackedFloat32Array,
+}
+
+/// Resource grouping a list of [`AudioEvent`]s.
+#[derive(GodotClass)]
+#[class(base=Resource, init)]
+pub struct AudioBank {
+    base: Base<Resource>,
+    /// Events contained in this bank.
+    #[export]
+    #[init(val = Array::new())]
+    pub events: Array<Gd<AudioEvent>>,
+}

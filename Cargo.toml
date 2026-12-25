@@ -1,0 +1,22 @@
+[package]
+name = "kokoro-godot"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.94"
+license = "MIT"
+authors = ["Kokoro Contributors"]
+keywords = ["audio", "game-audio", "middleware", "godot"]
+categories = ["game-development", "multimedia::audio"]
+description = "Godot 4 GDExtension adapter for the Kokoro audio middleware."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+godot = { version = "0.5", features = ["api-4-5"] }
+kokoro-types = { git = "https://github.com/xmimu/kokoro.git", tag = "v0.3.0" }
+kokoro-dsp = { git = "https://github.com/xmimu/kokoro.git", tag = "v0.3.0" }
+kokoro-assets = { git = "https://github.com/xmimu/kokoro.git", tag = "v0.3.0" }
+kokoro-decoder = { git = "https://github.com/xmimu/kokoro.git", tag = "v0.3.0" }
+kokoro-spatial = { git = "https://github.com/xmimu/kokoro.git", tag = "v0.3.0" }
+kokoro-engine = { git = "https://github.com/xmimu/kokoro.git", tag = "v0.3.0" }

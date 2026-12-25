@@ -1,0 +1,118 @@
+extends RefCounted
+
+const GLOBAL_SURFACE := "Metal"
+const GLOBAL_SPEED := 0.2
+
+func setup(manager: KokoroAudioManager) -> AudioEvent:
+	var music_event := _make_event(
+		"Music.Loop",
+		["res://audio/music_loop.wav"],
+		"Music", true, false, 0, PackedFloat32Array(), 0.7, 1.0, 1, false)
+	music_event.streaming = true
+	_add_rtpc(music_event, "MusicEnergy", 0, 0.0, 1.0, 0.35, 1.0)
+	manager.add_event(music_event)
+	manager.add_event(_make_event(
+		"SFX.Shoot",
+		["res://audio/shoot_01.wav", "res://audio/shoot_02.wav"],
+		"SFX", false, false, 1, PackedFloat32Array([0.5, 0.5]), 0.9, 1.0, 4, true))
+	var footstep_event := _make_event(
+		"SFX.Footstep",
+		["res://audio/footstep.wav", "res://audio/pickup.wav"],
+		"SFX", false, true, 0, PackedFloat32Array(), 0.8, 1.0, 0, false)
+	footstep_event.clip_switch_groups = PackedStringArray(["Surface", "Surface"])
+	footstep_event.clip_switch_values = PackedStringArray(["Metal", "Wood"])
+	_add_rtpc(footstep_event, "Speed", 0, 0.0, 1.0, 0.2, 1.0)
+	manager.add_event(footstep_event)
+	manager.add_event(_make_event(
+		"SFX.Spatial",
+		["res://audio/pickup.wav"],
+		"SFX", false, true, 0, PackedFloat32Array(), 0.9, 1.0, 0, false))
+	var actor_loop_event := _make_event(
+		"SFX.ActorLoop",
+		["res://audio/pickup.wav"],
+		"SFX", true, true, 0, PackedFloat32Array(), 0.35, 1.0, 1, false)
+	actor_loop_event.fade_in_ms = 60.0
+	actor_loop_event.fade_out_ms = 120.0
+	actor_loop_event.volume_randomization = 0.0
+	actor_loop_event.pitch_randomization = 0.0
+	_add_rtpc(actor_loop_event, "Speed", 1, 0.0, 1.0, 0.75, 1.25)
+	manager.add_event(actor_loop_event)
+
+	_configure_bus_effects(manager)
+	manager.set_switch("Surface", GLOBAL_SURFACE)
+	manager.set_rtpc("Speed", GLOBAL_SPEED)
+	return music_event
+
+func _configure_bus_effects(manager: KokoroAudioManager) -> void:
+	manager.add_limiter_effect("Master", 0.95)
+	manager.add_compressor_effect("Master", -14.0, 3.0, 8.0, 150.0)
+	manager.add_reverb_effect("Reverb", 0.45, 0.6, 0.18, 1.0, 1.0)
+	manager.set_bus_send("SFX", "Reverb", 0.25)
+	manager.add_lowpass_effect("SFX", 7000.0, 0.7)
+	manager.add_delay_effect("Music", 160.0, 0.2, 0.12)
+	manager.add_chorus_effect("Music", 0.4, 3.0, 14.0, 0.2)
+	manager.set_bus_effect_param("Music", "delay", "mix", 0.15)
+
+func _make_event(
+	event_name: String,
+	clips: Array,
+	bus: String,
+	looping: bool,
+	spatial: bool,
+	selection_mode: int,
+	weights: PackedFloat32Array,
+	volume: float,
+	pitch: float,
+	max_instances: int,
+	steal_oldest: bool
+) -> AudioEvent:
+	var event := AudioEvent.new()
+	event.event_name = event_name
+	event.clips = PackedStringArray(clips)
+	event.bus = bus
+	event.volume = volume
+	event.pitch = pitch
+	event.looping = looping
+	event.selection_mode = selection_mode
+	event.clip_weights = weights
+	event.spatial = spatial
+	event.min_distance = 1.0
+	event.max_distance = 24.0
+	event.rolloff = 1.0
+	event.attenuation_model = 1
+	event.priority = 128
+	event.max_instances = max_instances
+	event.steal_oldest = steal_oldest
+	event.fade_in_ms = 5.0
+	event.fade_out_ms = 40.0
+	event.volume_randomization = 0.15
+	event.pitch_randomization = 1.5
+	return event
+
+func _add_rtpc(
+	event: AudioEvent,
+	parameter: String,
+	target: int,
+	input_min: float,
+	input_max: float,
+	output_min: float,
+	output_max: float
+) -> void:
+	var parameters := event.rtpc_parameters
+	parameters.append(parameter)
+	event.rtpc_parameters = parameters
+	var targets := event.rtpc_targets
+	targets.append(target)
+	event.rtpc_targets = targets
+	var input_mins := event.rtpc_input_min
+	input_mins.append(input_min)
+	event.rtpc_input_min = input_mins
+	var input_maxs := event.rtpc_input_max
+	input_maxs.append(input_max)
+	event.rtpc_input_max = input_maxs
+	var output_mins := event.rtpc_output_min
+	output_mins.append(output_min)
+	event.rtpc_output_min = output_mins
+	var output_maxs := event.rtpc_output_max
+	output_maxs.append(output_max)
+	event.rtpc_output_max = output_maxs

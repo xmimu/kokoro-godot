@@ -1,0 +1,1481 @@
+use godot::classes::{AudioServer, AudioStream, AudioStreamPlayer, FileAccess, Node};
+use godot::prelude::*;
+use kokoro_dsp::{AudioEffect, Biquad, Chorus, Compressor, Delay, Gain, Limiter, Reverb};
+use kokoro_engine::{
+    AudioObjectId, BankUpdate, ClipDefinition, ConcurrencyMode, ConcurrencySettings, EngineConfig,
+    EngineControl, EngineError, EventDefinition, EventInstanceId, EventParameters, LoadMode,
+    LoopMode, PlayOptions, RtpcBinding, RtpcTarget, SelectionMode, SpatialSettings, create_engine,
+};
+use kokoro_spatial::{AttenuationModel, SpatialConfig};
+use kokoro_types::{AudioConfig, BusId, EmitterId, VoiceHandle};
+
+use crate::audio_event::{AudioBank, AudioEvent};
+use crate::audio_stream::MiddlewareAudioStream;
+
+/// Global Kokoro audio manager (autoload name: `AudioManager`).
+///
+/// Add this node as an autoload named `AudioManager`:
+///
+/// ```text
+/// [autoload]
+/// AudioManager="*res://addons/kokoro/audio_manager.gd"  # or the scene with this node
+/// ```
+///
+/// In the editor, assign `events` and/or `banks`. On `_ready()` the manager
+/// creates the Kokoro engine, loads all clips and starts the global output
+/// stream. Clips are read through `FileAccess`, so exported projects work as
+/// long as the audio files are included in the PCK (for example via
+/// `Export -> Resources -> Filters to export non-resource files`).
+#[derive(GodotClass)]
+#[class(base=Node, init)]
+pub struct KokoroAudioManager {
+    base: Base<Node>,
+    /// Events registered on startup.
+    #[export]
+    #[init(val = Array::new())]
+    pub events: Array<Gd<AudioEvent>>,
+    /// Banks whose events are registered on startup.
+    #[export]
+    #[init(val = Array::new())]
+    pub banks: Array<Gd<AudioBank>>,
+    control: Option<EngineControl>,
+    player: Option<Gd<AudioStreamPlayer>>,
+    stream: Option<Gd<MiddlewareAudioStream>>,
+    retired_emitters: Vec<EmitterId>,
+}
+
+struct EventData {
+    name: String,
+    clips: Vec<String>,
+    bus: String,
+    volume: f32,
+    pitch: f32,
+    looping: bool,
+    selection: i32,
+    weights: Vec<f32>,
+    priority: i32,
+    max_instances: u32,
+    steal_oldest: bool,
+    spatial: bool,
+    min_distance: f32,
+    max_distance: f32,
+    rolloff: f32,
+    attenuation_model: i32,
+    fade_in_ms: f32,
+    fade_out_ms: f32,
+    volume_randomization: f32,
+    pitch_randomization: f32,
+    clip_switch_groups: Vec<String>,
+    clip_switch_values: Vec<String>,
+    clip_state_groups: Vec<String>,
+    clip_state_values: Vec<String>,
+    rtpc_bindings: Vec<RtpcBinding>,
+    streaming: bool,
+    cooldown_ms: f32,
+    clip_loop_start_frames: Vec<i32>,
+    clip_loop_end_frames: Vec<i32>,
+}
+
+fn checked_emitter_id(value: i64) -> Option<EmitterId> {
+    u32::try_from(value)
+        .ok()
+        .filter(|&id| id != 0)
+        .map(EmitterId)
+}
+
+#[test]
+fn emitter_ids_reject_zero_negative_and_truncation() {
+    assert_eq!(checked_emitter_id(1), Some(EmitterId(1)));
+    assert_eq!(
+        checked_emitter_id(u32::MAX as i64),
+        Some(EmitterId(u32::MAX))
+    );
+    for value in [0, -1, -4294967295, 4294967297, i64::MAX] {
+        assert_eq!(checked_emitter_id(value), None);
+    }
+}
+
+fn read_bindings(event: &AudioEvent) -> Option<Vec<RtpcBinding>> {
+    let names = event.rtpc_parameters.as_slice();
+    let targets = event.rtpc_targets.as_slice();
+    let input_min = event.rtpc_input_min.as_slice();
+    let input_max = event.rtpc_input_max.as_slice();
+    let output_min = event.rtpc_output_min.as_slice();
+    let output_max = event.rtpc_output_max.as_slice();
+    if [
+        targets.len(),
+        input_min.len(),
+        input_max.len(),
+        output_min.len(),
+        output_max.len(),
+    ]
+    .into_iter()
+    .any(|len| len != 0 && len != names.len())
+        || targets.iter().any(|t| !(0..=2).contains(t))
+    {
+        godot_error!("Kokoro: invalid RTPC arrays in '{}'", event.event_name);
+        return None;
+    }
+    Some(
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let target = match targets.get(i) {
+                    Some(1) => RtpcTarget::Pitch,
+                    Some(2) => RtpcTarget::Pan,
+                    _ => RtpcTarget::Gain,
+                };
+                RtpcBinding::new(
+                    name.to_string(),
+                    target,
+                    input_min.get(i).copied().unwrap_or(0.),
+                    input_max.get(i).copied().unwrap_or(1.),
+                    output_min.get(i).copied().unwrap_or(0.),
+                    output_max.get(i).copied().unwrap_or(1.),
+                )
+            })
+            .collect(),
+    )
+}
+
+#[godot_api]
+impl INode for KokoroAudioManager {
+    fn ready(&mut self) {
+        let mix_rate = AudioServer::singleton().get_mix_rate();
+        let sample_rate = if mix_rate.is_finite() && mix_rate >= 8_000.0 {
+            mix_rate.round() as u32
+        } else {
+            48_000
+        };
+        let audio = AudioConfig {
+            sample_rate,
+            channels: 2,
+            max_block_size: 512,
+        };
+        let mut config = EngineConfig::new(audio);
+        config.max_voices = 128;
+        config.max_buses = 64;
+
+        let (control, renderer) = match create_engine(config) {
+            Ok(pair) => pair,
+            Err(err) => {
+                godot_error!("Kokoro: failed to create engine: {err}");
+                return;
+            }
+        };
+
+        let mut stream = MiddlewareAudioStream::new_gd();
+        stream.bind_mut().install(renderer);
+
+        let mut player = AudioStreamPlayer::new_alloc();
+        let audio_stream: Gd<AudioStream> = stream.clone().upcast();
+        player.set_stream(&audio_stream);
+        let player_node: Gd<Node> = player.clone().upcast();
+        self.base_mut().add_child(&player_node);
+        player.play();
+
+        self.control = Some(control);
+        self.player = Some(player);
+        self.stream = Some(stream);
+
+        godot_print!(
+            "Kokoro: engine started at {} Hz, {} ch",
+            self.control
+                .as_ref()
+                .map(|c| c.audio_config().sample_rate)
+                .unwrap_or(48_000),
+            2
+        );
+
+        self.register_all_events();
+    }
+
+    fn process(&mut self, _delta: f64) {
+        if let Some(control) = &self.control {
+            control.maintain();
+            while let Some(emitter) = self.retired_emitters.last().copied() {
+                match control.destroy_emitter(emitter) {
+                    Err(kokoro_engine::EngineError::CommandQueueFull) => break,
+                    _ => {
+                        self.retired_emitters.pop();
+                    }
+                }
+            }
+        }
+    }
+
+    fn exit_tree(&mut self) {
+        self.release_runtime();
+    }
+}
+
+#[godot_api]
+impl KokoroAudioManager {
+    /// Plays an event by name and returns a voice handle (`0` on failure).
+    #[func]
+    fn play_event(&self, name: GString) -> i64 {
+        let Some(control) = &self.control else {
+            return 0;
+        };
+        match control.play_event(&name.to_string()) {
+            Ok(handle) => handle.raw() as i64,
+            Err(err) => {
+                godot_error!("Kokoro: play_event('{}') failed: {err}", name);
+                0
+            }
+        }
+    }
+
+    fn attach_voice_effect(&self, voice: i64, effect: Box<dyn AudioEffect>) -> bool {
+        let Some(control) = &self.control else {
+            return false;
+        };
+        match control.add_voice_effect(VoiceHandle(voice.max(0) as u64), effect) {
+            Ok(()) => true,
+            Err(err) => {
+                godot_error!("Kokoro: add voice effect failed: {err}");
+                false
+            }
+        }
+    }
+
+    /// Adds a Gain effect to a specific voice.
+    #[func]
+    fn add_voice_gain_effect(&self, voice: i64, gain: f32) -> bool {
+        self.attach_voice_effect(voice, Box::new(Gain::new(gain)))
+    }
+
+    /// Adds a low-pass Biquad effect to a specific voice.
+    #[func]
+    fn add_voice_lowpass_effect(&self, voice: i64, frequency: f32, q: f32) -> bool {
+        self.attach_voice_effect(voice, Box::new(Biquad::low_pass(frequency, q)))
+    }
+
+    /// Adds a high-pass Biquad effect to a specific voice.
+    #[func]
+    fn add_voice_highpass_effect(&self, voice: i64, frequency: f32, q: f32) -> bool {
+        self.attach_voice_effect(voice, Box::new(Biquad::high_pass(frequency, q)))
+    }
+
+    /// Adds a Delay effect to a specific voice.
+    #[func]
+    fn add_voice_delay_effect(&self, voice: i64, delay_ms: f32, feedback: f32, mix: f32) -> bool {
+        self.attach_voice_effect(voice, Box::new(Delay::new(delay_ms, feedback, mix)))
+    }
+
+    /// Adds a Limiter effect to a specific voice.
+    #[func]
+    fn add_voice_limiter_effect(&self, voice: i64, threshold: f32) -> bool {
+        self.attach_voice_effect(voice, Box::new(Limiter::new(threshold)))
+    }
+
+    /// Adds a Compressor effect to a specific voice.
+    #[func]
+    fn add_voice_compressor_effect(
+        &self,
+        voice: i64,
+        threshold_db: f32,
+        ratio: f32,
+        attack_ms: f32,
+        release_ms: f32,
+    ) -> bool {
+        self.attach_voice_effect(
+            voice,
+            Box::new(Compressor::new(threshold_db, ratio, attack_ms, release_ms)),
+        )
+    }
+
+    /// Adds a Reverb effect to a specific voice.
+    #[func]
+    fn add_voice_reverb_effect(
+        &self,
+        voice: i64,
+        room_size: f32,
+        damping: f32,
+        wet: f32,
+        dry: f32,
+        width: f32,
+    ) -> bool {
+        self.attach_voice_effect(
+            voice,
+            Box::new(
+                Reverb::new(room_size, damping, wet)
+                    .with_dry(dry)
+                    .with_width(width),
+            ),
+        )
+    }
+
+    /// Adds a Chorus effect to a specific voice.
+    #[func]
+    fn add_voice_chorus_effect(
+        &self,
+        voice: i64,
+        rate_hz: f32,
+        depth_ms: f32,
+        delay_ms: f32,
+        mix: f32,
+    ) -> bool {
+        self.attach_voice_effect(
+            voice,
+            Box::new(Chorus::new(rate_hz, depth_ms, delay_ms, mix)),
+        )
+    }
+
+    /// Plays an event at a fixed 3D world position.
+    #[func]
+    fn play_event_at(&self, name: GString, position: Vector3) -> i64 {
+        let Some(control) = &self.control else {
+            return 0;
+        };
+        let options = PlayOptions::new().at_position([position.x, position.y, position.z]);
+        match control.play_event_with(&name.to_string(), options) {
+            Ok(handle) => handle.raw() as i64,
+            Err(err) => {
+                godot_error!("Kokoro: play_event_at('{}') failed: {err}", name);
+                0
+            }
+        }
+    }
+
+    /// Seeks a streaming voice to a position in seconds from its source start.
+    #[func]
+    fn seek_voice(&self, voice: i64, position_seconds: f32) -> bool {
+        let Some(control) = &self.control else {
+            return false;
+        };
+        match control.seek_voice(VoiceHandle(voice.max(0) as u64), position_seconds) {
+            Ok(()) => true,
+            Err(err) => {
+                godot_error!("Kokoro: seek_voice failed: {err}");
+                false
+            }
+        }
+    }
+
+    /// Schedules an event to start at an absolute sample position.
+    #[func]
+    fn schedule_event(&self, name: GString, at_sample: i64) -> i64 {
+        let Some(control) = &self.control else {
+            return 0;
+        };
+        match control.schedule_event(&name.to_string(), at_sample.max(0) as u64) {
+            Ok(handle) => handle.raw() as i64,
+            Err(err) => {
+                godot_error!("Kokoro: schedule_event('{}') failed: {err}", name);
+                0
+            }
+        }
+    }
+
+    /// Policy: 0 immediate, 1 skip, 2 decoded catch-up, 3 next grid.
+    #[func]
+    fn schedule_event_with_policy(
+        &self,
+        name: GString,
+        at_sample: i64,
+        policy: i32,
+        grid: i64,
+    ) -> i64 {
+        use kokoro_engine::LatePolicy;
+        let Some(c) = &self.control else {
+            return 0;
+        };
+        let Some(late) = u32::try_from(policy)
+            .ok()
+            .and_then(|code| LatePolicy::from_code(code, grid.max(0) as u64))
+        else {
+            godot_error!("Kokoro: invalid late policy or grid");
+            return 0;
+        };
+        match c.schedule_event_with_policy(
+            &name.to_string(),
+            at_sample.max(0) as u64,
+            PlayOptions::default(),
+            late,
+        ) {
+            Ok(h) => h.raw() as i64,
+            Err(e) => {
+                godot_error!("Kokoro: schedule_event_with_policy: {e}");
+                0
+            }
+        }
+    }
+
+    /// Plays an event attached to a spatial emitter previously created with
+    /// [`AudioManager::create_emitter`].
+    #[func]
+    pub(crate) fn play_event_from_emitter(&self, name: GString, emitter_id: i64) -> i64 {
+        let Some(control) = &self.control else {
+            return 0;
+        };
+        let Some(id) = checked_emitter_id(emitter_id) else {
+            godot_error!("Kokoro: invalid emitter id: {emitter_id}");
+            return 0;
+        };
+        let options = PlayOptions::new().on_emitter(id);
+        match control.play_event_with(&name.to_string(), options) {
+            Ok(handle) => handle.raw() as i64,
+            Err(err) => {
+                godot_error!("Kokoro: play_event_from_emitter('{}') failed: {err}", name);
+                0
+            }
+        }
+    }
+
+    /// Stops a voice with its event's default fade-out.
+    #[func]
+    fn stop(&self, voice: i64) {
+        if let Some(control) = &self.control {
+            report("stop", control.stop(VoiceHandle(voice.max(0) as u64)));
+        }
+    }
+
+    /// Retryable alternatives for callers that must observe queue backpressure.
+    #[func]
+    fn try_stop(&self, voice: i64) -> bool {
+        self.control
+            .as_ref()
+            .is_some_and(|c| voice > 0 && c.stop(VoiceHandle(voice as u64)).is_ok())
+    }
+    #[func]
+    fn try_stop_all(&self) -> bool {
+        self.control.as_ref().is_some_and(|c| c.stop_all().is_ok())
+    }
+
+    /// Stops a voice with a custom fade-out time in milliseconds.
+    #[func]
+    fn stop_with_fade(&self, voice: i64, fade_ms: f32) {
+        if let Some(control) = &self.control
+            && let Err(err) = control.stop_with_fade(VoiceHandle(voice.max(0) as u64), fade_ms)
+        {
+            godot_error!("Kokoro: stop_with_fade failed: {err}");
+        }
+    }
+
+    /// Stops all active voices.
+    #[func]
+    fn stop_all(&self) {
+        if let Some(control) = &self.control {
+            report("stop_all", control.stop_all());
+        }
+    }
+
+    /// Pauses a voice.
+    #[func]
+    fn pause(&self, voice: i64) {
+        if let Some(control) = &self.control {
+            report("pause", control.pause(VoiceHandle(voice.max(0) as u64)));
+        }
+    }
+
+    /// Resumes a paused voice.
+    #[func]
+    fn resume(&self, voice: i64) {
+        if let Some(control) = &self.control {
+            report("resume", control.resume(VoiceHandle(voice.max(0) as u64)));
+        }
+    }
+
+    /// Sets a voice's user volume.
+    #[func]
+    fn set_voice_volume(&self, voice: i64, volume: f32) {
+        if let Some(control) = &self.control {
+            report(
+                "set_voice_volume",
+                control.set_voice_volume(VoiceHandle(voice.max(0) as u64), volume),
+            );
+        }
+    }
+
+    /// Sets a voice's pitch multiplier.
+    #[func]
+    fn set_voice_pitch(&self, voice: i64, pitch: f32) {
+        if let Some(control) = &self.control {
+            report(
+                "set_voice_pitch",
+                control.set_voice_pitch(VoiceHandle(voice.max(0) as u64), pitch),
+            );
+        }
+    }
+
+    /// Moves a voice to a fixed world-space position.
+    #[func]
+    fn set_voice_position(&self, voice: i64, position: Vector3) {
+        if let Some(control) = &self.control {
+            report(
+                "set_voice_position",
+                control.set_voice_position(
+                    VoiceHandle(voice.max(0) as u64),
+                    [position.x, position.y, position.z],
+                ),
+            );
+        }
+    }
+
+    /// Sets a bus's volume by name. The bus is created on demand.
+    #[func]
+    fn set_bus_volume(&self, bus: GString, volume: f32) {
+        let name = bus.to_string();
+        let Some(bus_id) = self.ensure_bus(&name) else {
+            return;
+        };
+        if let Some(control) = &self.control
+            && let Err(err) = control.set_bus_volume(bus_id, volume)
+        {
+            godot_error!("Kokoro: set_bus_volume('{name}') failed: {err}");
+        }
+    }
+
+    /// Mutes or unmutes a bus by name.
+    #[func]
+    fn set_bus_mute(&self, bus: GString, muted: bool) {
+        let name = bus.to_string();
+        let Some(bus_id) = self.ensure_bus(&name) else {
+            return;
+        };
+        if let Some(control) = &self.control {
+            report("set_bus_mute", control.set_bus_mute(bus_id, muted));
+        }
+    }
+
+    /// Solos or unsolos a bus by name.
+    #[func]
+    fn set_bus_solo(&self, bus: GString, solo: bool) {
+        let name = bus.to_string();
+        let Some(bus_id) = self.ensure_bus(&name) else {
+            return;
+        };
+        if let Some(control) = &self.control {
+            report("set_bus_solo", control.set_bus_solo(bus_id, solo));
+        }
+    }
+
+    /// Adds or updates a post-fader send between two buses by name.
+    ///
+    /// Return routing must be acyclic; both names are created on demand.
+    #[func]
+    fn set_bus_send(&self, source: GString, target: GString, gain: f32) {
+        let source_name = source.to_string();
+        let target_name = target.to_string();
+        let Some(target_id) = self.ensure_bus(&target_name) else {
+            return;
+        };
+        let Some(source_id) = self.ensure_bus(&source_name) else {
+            return;
+        };
+        if let Some(control) = &self.control
+            && let Err(err) = control.set_bus_send(source_id, target_id, gain)
+        {
+            godot_error!("Kokoro: set_bus_send('{source_name}', '{target_name}') failed: {err}");
+        }
+    }
+
+    /// Saves the current bus volumes/mute/solo and send gains as a named snapshot.
+    #[func]
+    fn save_snapshot(&self, name: GString) {
+        if let Some(control) = &self.control
+            && let Err(err) = control.save_snapshot(&name.to_string())
+        {
+            godot_error!("Kokoro: save_snapshot('{name}') failed: {err}");
+        }
+    }
+
+    /// Applies a previously saved snapshot by name.
+    #[func]
+    fn apply_snapshot(&self, name: GString) {
+        if let Some(control) = &self.control
+            && let Err(err) = control.apply_snapshot(&name.to_string())
+        {
+            godot_error!("Kokoro: apply_snapshot('{name}') failed: {err}");
+        }
+    }
+
+    /// Removes a saved snapshot by name.
+    #[func]
+    fn remove_snapshot(&self, name: GString) {
+        if let Some(control) = &self.control {
+            control.remove_snapshot(&name.to_string());
+        }
+    }
+
+    /// Sets a global RTPC (real-time parameter) value.
+    #[func]
+    fn set_rtpc(&self, name: GString, value: f32) {
+        if let Some(control) = &self.control
+            && let Err(err) = control.set_rtpc(&name.to_string(), value)
+        {
+            godot_error!("Kokoro: set_rtpc('{name}') failed: {err}");
+        }
+    }
+
+    /// Sets the active value of a global switch group.
+    #[func]
+    fn set_switch(&self, group: GString, switch_value: GString) {
+        if let Some(control) = &self.control
+            && let Err(err) = control.set_switch(&group.to_string(), &switch_value.to_string())
+        {
+            godot_error!("Kokoro: set_switch('{group}') failed: {err}");
+        }
+    }
+
+    /// Sets the active value of a global state group.
+    #[func]
+    fn set_state(&self, group: GString, state: GString) {
+        if let Some(control) = &self.control
+            && let Err(err) = control.set_state(&group.to_string(), &state.to_string())
+        {
+            godot_error!("Kokoro: set_state('{group}') failed: {err}");
+        }
+    }
+
+    /// Allocates a new spatial emitter id.
+    #[func]
+    pub(crate) fn create_emitter(&self) -> i64 {
+        let Some(control) = &self.control else {
+            return 0;
+        };
+        match control.create_emitter() {
+            Ok(id) => id.0 as i64,
+            Err(err) => {
+                godot_error!("Kokoro: create_emitter failed: {err}");
+                0
+            }
+        }
+    }
+
+    /// Releases an emitter owned by a scene node.
+    #[func]
+    pub(crate) fn destroy_emitter(&mut self, emitter: i64) {
+        let Some(emitter) = checked_emitter_id(emitter) else {
+            godot_error!("Kokoro: invalid emitter id: {emitter}");
+            return;
+        };
+        if let Some(control) = &self.control {
+            match control.destroy_emitter(emitter) {
+                Err(kokoro_engine::EngineError::CommandQueueFull) => {
+                    self.retired_emitters.push(emitter)
+                }
+                Err(err) => godot_error!("Kokoro: destroy_emitter failed: {err}"),
+                Ok(()) => {}
+            }
+        }
+    }
+
+    /// Updates an emitter's world-space position.
+    #[func]
+    pub(crate) fn set_emitter_position(&self, emitter: i64, position: Vector3) {
+        let Some(emitter) = checked_emitter_id(emitter) else {
+            godot_error!("Kokoro: invalid emitter id: {emitter}");
+            return;
+        };
+        if let Some(control) = &self.control {
+            report(
+                "set_emitter_position",
+                control.set_emitter_position(emitter, [position.x, position.y, position.z]),
+            );
+        }
+    }
+
+    /// Updates the listener pose (used for spatialization).
+    #[func]
+    pub(crate) fn set_listener(&self, position: Vector3, forward: Vector3, up: Vector3) {
+        if let Some(control) = &self.control {
+            report(
+                "set_listener",
+                control.set_listener_pose(
+                    [position.x, position.y, position.z],
+                    [forward.x, forward.y, forward.z],
+                    [up.x, up.y, up.z],
+                ),
+            );
+        }
+    }
+
+    /// Current audio clock in seconds.
+    #[func]
+    fn audio_time_seconds(&self) -> f64 {
+        self.control
+            .as_ref()
+            .map(|control| control.audio_time_seconds())
+            .unwrap_or(0.0)
+    }
+
+    /// Returns a dictionary with runtime statistics for debug overlays.
+    #[func]
+    fn stats(&self) -> VarDictionary {
+        let mut dict = VarDictionary::new();
+        let Some(control) = &self.control else {
+            return dict;
+        };
+        let stats = control.stats();
+        dict.set("active_voices", stats.active_voices as i64);
+        dict.set("scheduled_voices", stats.scheduled_voices as i64);
+        dict.set("late_plays", stats.late_plays as i64);
+        dict.set("block_number", stats.block_number as i64);
+        let (sessions, bytes) = control.stream_usage();
+        dict.set("stream_sessions", sessions as i64);
+        dict.set("stream_buffer_bytes", bytes as i64);
+        dict.set("peak_voices", stats.peak_voices as i64);
+        dict.set("total_plays", stats.total_plays as i64);
+        dict.set("completed_voices", stats.completed_voices as i64);
+        dict.set("stolen_voices", stats.stolen_voices as i64);
+        dict.set("rejected_plays", stats.rejected_plays as i64);
+        dict.set("dropped_commands", stats.dropped_commands as i64);
+        dict.set("dropped_notifications", stats.dropped_notifications as i64);
+        dict.set("stream_underruns", stats.stream_underruns as i64);
+        dict.set("commands_processed", stats.commands_processed as i64);
+        dict.set("sample_position", stats.sample_position as i64);
+        dict.set("audio_time_seconds", stats.audio_time_seconds);
+        dict.set("master_peak", stats.master_peak as f64);
+        dict
+    }
+
+    /// Adds a smoothed linear gain effect to a bus.
+    #[func]
+    fn add_gain_effect(&self, bus: GString, gain: f32) {
+        let name = bus.to_string();
+        self.add_effect(&name, Box::new(Gain::new(gain)));
+    }
+
+    /// Adds a low-pass biquad filter to a bus.
+    #[func]
+    fn add_lowpass_effect(&self, bus: GString, frequency: f32, q: f32) {
+        let name = bus.to_string();
+        self.add_effect(&name, Box::new(Biquad::low_pass(frequency, q)));
+    }
+
+    /// Adds a high-pass biquad filter to a bus.
+    #[func]
+    fn add_highpass_effect(&self, bus: GString, frequency: f32, q: f32) {
+        let name = bus.to_string();
+        self.add_effect(&name, Box::new(Biquad::high_pass(frequency, q)));
+    }
+
+    /// Adds a feedback delay effect to a bus.
+    #[func]
+    fn add_delay_effect(&self, bus: GString, delay_ms: f32, feedback: f32, mix: f32) {
+        let name = bus.to_string();
+        self.add_effect(&name, Box::new(Delay::new(delay_ms, feedback, mix)));
+    }
+
+    /// Adds a peak limiter to a bus.
+    #[func]
+    fn add_limiter_effect(&self, bus: GString, threshold: f32) {
+        let name = bus.to_string();
+        self.add_effect(&name, Box::new(Limiter::new(threshold)));
+    }
+
+    /// Adds a stereo-linked compressor to a bus.
+    #[func]
+    fn add_compressor_effect(
+        &self,
+        bus: GString,
+        threshold_db: f32,
+        ratio: f32,
+        attack_ms: f32,
+        release_ms: f32,
+    ) {
+        let name = bus.to_string();
+        self.add_effect(
+            &name,
+            Box::new(Compressor::new(threshold_db, ratio, attack_ms, release_ms)),
+        );
+    }
+
+    /// Adds a Freeverb-style reverb to a bus.
+    #[func]
+    fn add_reverb_effect(
+        &self,
+        bus: GString,
+        room_size: f32,
+        damping: f32,
+        wet: f32,
+        dry: f32,
+        width: f32,
+    ) {
+        let name = bus.to_string();
+        self.add_effect(
+            &name,
+            Box::new(
+                Reverb::new(room_size, damping, wet)
+                    .with_dry(dry)
+                    .with_width(width),
+            ),
+        );
+    }
+
+    /// Adds a modulated-delay chorus to a bus.
+    #[func]
+    fn add_chorus_effect(
+        &self,
+        bus: GString,
+        rate_hz: f32,
+        depth_ms: f32,
+        delay_ms: f32,
+        mix: f32,
+    ) {
+        let name = bus.to_string();
+        self.add_effect(
+            &name,
+            Box::new(Chorus::new(rate_hz, depth_ms, delay_ms, mix)),
+        );
+    }
+
+    /// Updates a parameter of an effect on a bus at runtime.
+    ///
+    /// `effect_name` matches `AudioEffect::name` (`"gain"`, `"lowpass"`,
+    /// `"compressor"`, `"reverb"`, `"chorus"`, ...).
+    #[func]
+    fn set_bus_effect_param(
+        &self,
+        bus: GString,
+        effect_name: GString,
+        param_name: GString,
+        value: f32,
+    ) {
+        let name = bus.to_string();
+        let Some(bus_id) = self.ensure_bus(&name) else {
+            return;
+        };
+        let Some(control) = &self.control else {
+            return;
+        };
+        if let Err(err) = control.set_bus_effect_param(
+            bus_id,
+            &effect_name.to_string(),
+            &param_name.to_string(),
+            value,
+        ) {
+            godot_error!("Kokoro: set_bus_effect_param('{name}') failed: {err}");
+        }
+    }
+
+    /// Updates a specific effect instance by its insertion index.
+    #[func]
+    fn set_bus_effect_param_at(
+        &self,
+        bus: GString,
+        index: i64,
+        param: GString,
+        value: f32,
+    ) -> bool {
+        let Some(bus) = self.ensure_bus(&bus.to_string()) else {
+            return false;
+        };
+        let Some(control) = &self.control else {
+            return false;
+        };
+        if index < 0 {
+            return false;
+        }
+        match control.set_bus_effect_param_at(bus, index as usize, &param.to_string(), value) {
+            Ok(()) => true,
+            Err(err) => {
+                godot_error!("Kokoro: set_bus_effect_param_at failed: {err}");
+                false
+            }
+        }
+    }
+
+    /// Returns the recorded state and optional rejection reason of an instance.
+    #[func]
+    fn instance_status(&self, instance: i64) -> VarDictionary {
+        let mut result = VarDictionary::new();
+        if let Some(control) = &self.control {
+            let id = EventInstanceId(instance as u64);
+            if let Some((state, reason)) = control.instance_status(id) {
+                result.set("state", format!("{state:?}"));
+                if let Some(reason) = reason {
+                    result.set("reason", format!("{reason:?}"));
+                }
+            }
+        }
+        result
+    }
+
+    /// Returns one playback/execution notification, or an empty dictionary.
+    #[func]
+    fn poll_voice_event(&self) -> VarDictionary {
+        let mut result = VarDictionary::new();
+        if let Some((event, instance)) = self
+            .control
+            .as_ref()
+            .and_then(EngineControl::poll_voice_event_with_instance)
+        {
+            result.set("voice", event.handle.raw() as i64);
+            if let Some(instance) = instance {
+                result.set("instance", instance.0 as i64);
+            }
+            result.set("kind", format!("{:?}", event.kind));
+            if let Some(reason) = event.reason {
+                result.set("reason", format!("{reason:?}"));
+            }
+        }
+        result
+    }
+
+    /// Removes a send without implicitly creating either bus.
+    #[func]
+    fn remove_bus_send(&self, source: GString, target: GString) -> bool {
+        let Some(control) = &self.control else {
+            return false;
+        };
+        let (Some(source), Some(target)) = (
+            control.bus_id(&source.to_string()),
+            control.bus_id(&target.to_string()),
+        ) else {
+            return false;
+        };
+        control.remove_bus_send(source, target).is_ok()
+    }
+
+    /// Registers a single [`AudioEvent`] immediately. Useful when events are
+    /// created in GDScript or loaded at runtime.
+    #[func]
+    fn add_event(&mut self, event: Gd<AudioEvent>) -> bool {
+        self.publish_events(&[event], false)
+    }
+
+    /// Stops the global output stream and releases the engine control.
+    ///
+    /// This is called automatically from `_exit_tree`. Calling it one frame
+    /// before quitting avoids Godot's "leaked ObjectDB instance" warning for
+    /// an active `AudioStreamPlayback` at shutdown.
+    #[func]
+    fn shutdown(&mut self) {
+        self.release_runtime();
+    }
+
+    /// Registers the exported `events` and all `banks` at runtime. Can also be
+    /// called manually after adding a resource in code.
+    #[func]
+    fn reload_events(&mut self) -> bool {
+        self.register_all_events()
+    }
+
+    #[func]
+    fn set_user_volume(&self, bus: GString, value: f32) -> bool {
+        let Some(id) = self.ensure_bus(&bus.to_string()) else {
+            return false;
+        };
+        self.control
+            .as_ref()
+            .is_some_and(|c| report("set_user_volume", c.set_user_volume(id, value)))
+    }
+    #[func]
+    fn push_mix_state(&self, bus: GString, db: f32, fade_ms: f32) -> i64 {
+        let Some(c) = &self.control else {
+            return 0;
+        };
+        let Some(id) = self.ensure_bus(&bus.to_string()) else {
+            return 0;
+        };
+        match c.push_mix_state(&[(id, db)], fade_ms) {
+            Ok(id) => id.0 as i64,
+            Err(e) => {
+                godot_error!("Kokoro: push_mix_state: {e}");
+                0
+            }
+        }
+    }
+    #[func]
+    fn set_mix_weight(&self, id: i64, weight: f32, fade_ms: f32) -> bool {
+        self.control.as_ref().is_some_and(|c| {
+            report(
+                "set_mix_weight",
+                c.set_mix_weight(kokoro_engine::MixStateId(id as u64), weight, fade_ms),
+            )
+        })
+    }
+    #[func]
+    fn pop_mix_state(&self, id: i64, fade_ms: f32) -> bool {
+        self.control.as_ref().is_some_and(|c| {
+            report(
+                "pop_mix_state",
+                c.pop_mix_state(kokoro_engine::MixStateId(id as u64), fade_ms),
+            )
+        })
+    }
+    #[func]
+    fn bus_meter(&self, bus: GString) -> VarDictionary {
+        let mut result = VarDictionary::new();
+        if let Some(c) = &self.control
+            && let Some(id) = c.bus_id(&bus.to_string())
+            && let Some(m) = c.bus_meter(id)
+        {
+            result.set("peak", m.peak);
+            result.set("rms", m.rms);
+        }
+        result
+    }
+    #[func]
+    fn set_attenuation_position(&self, position: Vector3) -> bool {
+        self.control.as_ref().is_some_and(|c| {
+            report(
+                "set_attenuation_position",
+                c.set_attenuation_position(Some(position.to_array())),
+            )
+        })
+    }
+    #[func]
+    fn follow_listener_for_attenuation(&self) -> bool {
+        self.control
+            .as_ref()
+            .is_some_and(|c| report("follow_listener", c.set_attenuation_position(None)))
+    }
+    #[func]
+    fn create_audio_object(&self) -> i64 {
+        let Some(c) = &self.control else {
+            return 0;
+        };
+        match c.create_audio_object() {
+            Ok(id) => id.0 as i64,
+            Err(e) => {
+                godot_error!("Kokoro: create_audio_object: {e}");
+                0
+            }
+        }
+    }
+    #[func]
+    fn destroy_audio_object(&self, object: i64) -> bool {
+        self.control.as_ref().is_some_and(|c| {
+            report(
+                "destroy_audio_object",
+                c.destroy_audio_object(AudioObjectId(object as u64)),
+            )
+        })
+    }
+    #[func]
+    fn set_object_switch(&self, object: i64, group: GString, value: GString) -> bool {
+        self.control.as_ref().is_some_and(|c| {
+            report(
+                "set_object_switch",
+                c.set_object_switch(
+                    AudioObjectId(object as u64),
+                    &group.to_string(),
+                    &value.to_string(),
+                ),
+            )
+        })
+    }
+    #[func]
+    fn set_object_rtpc(&self, object: i64, name: GString, value: f32) -> bool {
+        self.control.as_ref().is_some_and(|c| {
+            report(
+                "set_object_rtpc",
+                c.set_object_rtpc(AudioObjectId(object as u64), &name.to_string(), value),
+            )
+        })
+    }
+    #[func]
+    fn clear_object_rtpc(&self, object: i64, name: GString) -> bool {
+        self.control.as_ref().is_some_and(|c| {
+            report(
+                "clear_object_rtpc",
+                c.clear_object_rtpc(AudioObjectId(object as u64), &name.to_string()),
+            )
+        })
+    }
+    #[func]
+    fn clear_object_switch(&self, object: i64, group: GString) -> bool {
+        self.control.as_ref().is_some_and(|c| {
+            report(
+                "clear_object_switch",
+                c.clear_object_switch(AudioObjectId(object as u64), &group.to_string()),
+            )
+        })
+    }
+    #[func]
+    fn clear_instance_parameter(&self, id: i64, name: GString) -> bool {
+        self.control.as_ref().is_some_and(|c| {
+            report(
+                "clear_instance_parameter",
+                c.clear_instance_parameter(EventInstanceId(id as u64), &name.to_string()),
+            )
+        })
+    }
+    #[func]
+    fn set_object_importance(&self, object: i64, bias: i32) -> bool {
+        self.control.as_ref().is_some_and(|c| {
+            report(
+                "set_object_importance",
+                c.set_object_importance(AudioObjectId(object as u64), bias.clamp(-255, 255) as i16),
+            )
+        })
+    }
+    #[func]
+    fn post_event(&self, name: GString, object: i64, emitter: i64) -> i64 {
+        let Some(c) = &self.control else {
+            return 0;
+        };
+        let mut params = EventParameters::default();
+        if emitter != 0 {
+            let Some(id) = checked_emitter_id(emitter) else {
+                godot_error!("Kokoro: invalid emitter id: {emitter}");
+                return 0;
+            };
+            params.options = params.options.on_emitter(id);
+        }
+        match c.post_event(&name.to_string(), AudioObjectId(object as u64), params) {
+            Ok(instance) => instance.id.0 as i64,
+            Err(e) => {
+                godot_error!("Kokoro: post_event: {e}");
+                0
+            }
+        }
+    }
+    #[func]
+    fn set_instance_parameter(&self, id: i64, name: GString, value: f32) -> bool {
+        self.control.as_ref().is_some_and(|c| {
+            report(
+                "set_instance_parameter",
+                c.set_instance_parameter(EventInstanceId(id as u64), &name.to_string(), value),
+            )
+        })
+    }
+    #[func]
+    fn stop_instance(&self, id: i64) -> bool {
+        self.control
+            .as_ref()
+            .is_some_and(|c| report("stop_instance", c.stop_instance(EventInstanceId(id as u64))))
+    }
+}
+
+fn report(operation: &str, result: Result<(), EngineError>) -> bool {
+    if let Err(err) = result {
+        godot_error!("Kokoro: {operation} failed: {err}");
+        return false;
+    }
+    true
+}
+
+impl KokoroAudioManager {
+    fn release_runtime(&mut self) {
+        if let Some(player) = &mut self.player {
+            player.stop();
+            player.set_stream(Gd::<AudioStream>::null_arg());
+        }
+        self.player = None;
+        self.stream = None;
+        self.control = None;
+        self.retired_emitters.clear();
+    }
+
+    fn add_effect(&self, bus: &str, effect: Box<dyn kokoro_dsp::AudioEffect>) {
+        let Some(control) = &self.control else {
+            return;
+        };
+        let Some(bus_id) = self.ensure_bus(bus) else {
+            return;
+        };
+        if let Err(err) = control.add_bus_effect(bus_id, effect) {
+            godot_error!("Kokoro: add_effect('{bus}') failed: {err}");
+        }
+    }
+
+    fn ensure_bus(&self, name: &str) -> Option<BusId> {
+        if name.is_empty() || name == "Master" {
+            return Some(BusId::MASTER);
+        }
+        let control = self.control.as_ref()?;
+        if let Some(id) = control.bus_id(name) {
+            return Some(id);
+        }
+        match control.create_bus(name, None) {
+            Ok(id) => Some(id),
+            Err(err) => {
+                godot_error!("Kokoro: failed to create bus '{name}': {err}");
+                None
+            }
+        }
+    }
+
+    fn register_all_events(&self) -> bool {
+        let mut events: Vec<Gd<AudioEvent>> = self.events.iter_shared().collect();
+        for bank in self.banks.iter_shared() {
+            events.extend(bank.bind().events.iter_shared());
+        }
+        self.publish_events(&events, true)
+    }
+
+    fn publish_events(&self, events: &[Gd<AudioEvent>], refresh: bool) -> bool {
+        let Some(c) = &self.control else {
+            return false;
+        };
+        let mut update = c.begin_bank_update();
+        for event in events {
+            let Some(definition) = self.compile_event(event, &mut update, refresh) else {
+                return false;
+            };
+            if !report("stage event", update.add_event(definition)) {
+                return false;
+            }
+        }
+        match c.commit_bank_update(update) {
+            Ok(ids) => {
+                for (entry, id) in events.iter().zip(ids) {
+                    godot_print!(
+                        "Kokoro: registered event '{}' ({id:?})",
+                        entry.bind().event_name
+                    );
+                }
+                true
+            }
+            Err(err) => {
+                godot_error!("Kokoro: bank update failed: {err}");
+                false
+            }
+        }
+    }
+
+    fn compile_event(
+        &self,
+        event: &Gd<AudioEvent>,
+        update: &mut BankUpdate,
+        refresh: bool,
+    ) -> Option<EventDefinition> {
+        let data = {
+            let event = event.bind();
+            EventData {
+                name: event.event_name.to_string(),
+                clips: event
+                    .clips
+                    .as_slice()
+                    .iter()
+                    .map(|path| path.to_string())
+                    .collect(),
+                bus: event.bus.to_string(),
+                volume: event.volume,
+                pitch: event.pitch,
+                looping: event.looping,
+                selection: event.selection_mode,
+                weights: event.clip_weights.as_slice().to_vec(),
+                priority: event.priority,
+                max_instances: event.max_instances.max(0) as u32,
+                steal_oldest: event.steal_oldest,
+                spatial: event.spatial,
+                min_distance: event.min_distance,
+                max_distance: event.max_distance,
+                rolloff: event.rolloff,
+                attenuation_model: event.attenuation_model,
+                fade_in_ms: event.fade_in_ms,
+                fade_out_ms: event.fade_out_ms,
+                volume_randomization: event.volume_randomization,
+                pitch_randomization: event.pitch_randomization,
+                clip_switch_groups: event
+                    .clip_switch_groups
+                    .as_slice()
+                    .iter()
+                    .map(|value| value.to_string())
+                    .collect(),
+                clip_switch_values: event
+                    .clip_switch_values
+                    .as_slice()
+                    .iter()
+                    .map(|value| value.to_string())
+                    .collect(),
+                clip_state_groups: event
+                    .clip_state_groups
+                    .as_slice()
+                    .iter()
+                    .map(|value| value.to_string())
+                    .collect(),
+                clip_state_values: event
+                    .clip_state_values
+                    .as_slice()
+                    .iter()
+                    .map(|value| value.to_string())
+                    .collect(),
+                rtpc_bindings: read_bindings(&event)?,
+                streaming: event.streaming,
+                cooldown_ms: event.cooldown_ms,
+                clip_loop_start_frames: event.clip_loop_start_frames.as_slice().to_vec(),
+                clip_loop_end_frames: event.clip_loop_end_frames.as_slice().to_vec(),
+            }
+        };
+
+        if data.name.is_empty() {
+            godot_error!("Kokoro: AudioEvent has an empty event_name; skipping");
+            return None;
+        }
+        let n = data.clips.len();
+        if [
+            data.weights.len(),
+            data.clip_loop_start_frames.len(),
+            data.clip_loop_end_frames.len(),
+            data.clip_switch_groups.len(),
+            data.clip_state_groups.len(),
+        ]
+        .into_iter()
+        .any(|len| len != 0 && len != n)
+            || data.clip_switch_groups.len() != data.clip_switch_values.len()
+            || data.clip_state_groups.len() != data.clip_state_values.len()
+            || data
+                .clip_switch_groups
+                .iter()
+                .zip(&data.clip_switch_values)
+                .chain(data.clip_state_groups.iter().zip(&data.clip_state_values))
+                .any(|(group, value)| group.is_empty() != value.is_empty())
+            || data
+                .clip_loop_start_frames
+                .iter()
+                .any(|&frame| frame < 0 || (data.streaming && frame != 0))
+            || (data.streaming && data.clip_loop_end_frames.iter().any(|&frame| frame > 0))
+            || !(0..=3).contains(&data.attenuation_model)
+            || !(0..=4).contains(&data.selection)
+        {
+            godot_error!("Kokoro: invalid parallel arrays or mode in '{}'", data.name);
+            return None;
+        }
+
+        let mut clips = Vec::new();
+        for (index, path) in data.clips.iter().enumerate() {
+            if !FileAccess::file_exists(path) {
+                godot_error!(
+                    "Kokoro: event '{}' clip '{}' not found (is it included in the export?)",
+                    data.name,
+                    path
+                );
+                return None;
+            }
+            let mode = if data.streaming {
+                LoadMode::Streaming
+            } else {
+                LoadMode::DecompressOnLoad
+            };
+            let cached = if refresh {
+                update.refreshed_asset(path, mode)
+            } else {
+                match update.try_cached_asset(path, mode) {
+                    Ok(asset) => asset,
+                    Err(err) => {
+                        godot_error!("Kokoro: cannot register clip '{path}': {err}");
+                        return None;
+                    }
+                }
+            };
+            let asset = if let Some(asset) = cached {
+                asset
+            } else {
+                let bytes = FileAccess::get_file_as_bytes(path);
+                if bytes.is_empty() {
+                    godot_error!(
+                        "Kokoro: event '{}' clip '{}' is empty or unreadable",
+                        data.name,
+                        path
+                    );
+                    return None;
+                }
+                let extension = path.rsplit_once('.').map(|(_, ext)| ext.to_string());
+                match update.load_bytes(path, bytes.as_slice(), extension.as_deref(), mode) {
+                    Ok(asset) => asset,
+                    Err(err) => {
+                        godot_error!("Kokoro: failed to decode clip '{}': {err}", path);
+                        return None;
+                    }
+                }
+            };
+            let mut clip = ClipDefinition::new(asset);
+            clip.weight = data.weights.get(index).copied().unwrap_or(1.0);
+            if let (Some(group), Some(value)) = (
+                data.clip_switch_groups.get(index),
+                data.clip_switch_values.get(index),
+            ) && !group.is_empty()
+                && !value.is_empty()
+            {
+                clip = clip.with_switch(group.clone(), value.clone());
+            }
+            if let (Some(group), Some(value)) = (
+                data.clip_state_groups.get(index),
+                data.clip_state_values.get(index),
+            ) && !group.is_empty()
+                && !value.is_empty()
+            {
+                clip = clip.with_state(group.clone(), value.clone());
+            }
+            let loop_start = data
+                .clip_loop_start_frames
+                .get(index)
+                .copied()
+                .unwrap_or(0)
+                .max(0) as u64;
+            let loop_end = data.clip_loop_end_frames.get(index).copied().unwrap_or(0);
+            if loop_start > 0 || loop_end > 0 {
+                clip = clip.with_loop_region(
+                    loop_start,
+                    if loop_end > 0 {
+                        Some(loop_end as u64)
+                    } else {
+                        None
+                    },
+                );
+            }
+            clips.push(clip);
+        }
+        if clips.is_empty() {
+            godot_error!(
+                "Kokoro: event '{}' has no usable clips; skipping",
+                data.name
+            );
+            return None;
+        }
+
+        let bus = self.ensure_bus(&data.bus)?;
+        let mut definition = EventDefinition::new(data.name.clone(), bus);
+        definition.clips = clips;
+        definition.rtpc_bindings = data.rtpc_bindings;
+        definition.volume = data.volume;
+        definition.pitch = data.pitch;
+        definition.loop_mode = if data.looping {
+            LoopMode::Loop
+        } else {
+            LoopMode::Once
+        };
+        definition.selection = match data.selection {
+            0 => SelectionMode::Single,
+            2 => SelectionMode::WeightedRandom,
+            3 => SelectionMode::Sequential,
+            4 => SelectionMode::Shuffle,
+            _ => SelectionMode::Random,
+        };
+        definition.priority = data.priority.clamp(0, 255) as u8;
+        definition.concurrency = ConcurrencySettings {
+            max_instances: data.max_instances,
+            mode: if data.steal_oldest {
+                ConcurrencyMode::StealOldest
+            } else {
+                ConcurrencyMode::Reject
+            },
+        };
+        if data.spatial {
+            let attenuation = match data.attenuation_model {
+                1 => AttenuationModel::Linear,
+                2 => AttenuationModel::Exponential {
+                    rolloff: data.rolloff,
+                },
+                3 => AttenuationModel::None,
+                _ => AttenuationModel::InverseDistance {
+                    rolloff: data.rolloff,
+                },
+            };
+            definition.spatial = SpatialSettings {
+                enabled: true,
+                config: SpatialConfig {
+                    min_distance: data.min_distance,
+                    max_distance: data.max_distance,
+                    attenuation,
+                    gain: 1.0,
+                },
+            };
+        }
+        definition.fade_in_ms = data.fade_in_ms;
+        definition.fade_out_ms = data.fade_out_ms;
+        definition.volume_randomization = data.volume_randomization;
+        definition.pitch_randomization = data.pitch_randomization;
+        definition.cooldown_ms = data.cooldown_ms;
+
+        Some(definition)
+    }
+}

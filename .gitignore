@@ -1,0 +1,9 @@
+/target
+**/*.rs.bk
+.DS_Store
+.vscode/
+.idea/
+demo/.godot/
+demo/bin/*.dylib
+demo/bin/*.so
+demo/bin/*.dll

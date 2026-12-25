@@ -1,0 +1,72 @@
+extends RefCounted
+
+const HUD_FONT_SIZE := 36
+
+var label: Label
+
+func build(parent: Node) -> void:
+	var layer := CanvasLayer.new()
+	parent.add_child(layer)
+	var panel := PanelContainer.new()
+	panel.position = Vector2(16, 16)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = Color(0.0, 0.0, 0.0, 0.55)
+	panel_style.set_corner_radius_all(10)
+	panel_style.content_margin_left = 20
+	panel_style.content_margin_right = 20
+	panel_style.content_margin_top = 14
+	panel_style.content_margin_bottom = 14
+	panel.add_theme_stylebox_override("panel", panel_style)
+	layer.add_child(panel)
+	label = Label.new()
+	label.add_theme_font_size_override("font_size", HUD_FONT_SIZE)
+	label.add_theme_color_override("font_color", Color.WHITE)
+	label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.9))
+	label.add_theme_constant_override("outline_size", 6)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(label)
+
+func update(
+	stats: Dictionary,
+	object_state: Dictionary,
+	instance_status: String,
+	music_muted: bool
+) -> void:
+	var actor_a_line := "Actor A: destroyed"
+	var actor_a_flags := "  loop off  override off"
+	if bool(object_state.get("actor_a_alive", false)):
+		actor_a_line = "Actor A: %s  speed %.2f  bias %d" % [
+			str(object_state.get("actor_a_surface", "Metal")),
+			float(object_state.get("actor_a_speed", 0.0)),
+			int(object_state.get("actor_a_bias", 0)),
+		]
+		actor_a_flags = "  loop %s  override %s" % [
+			"on" if bool(object_state.get("actor_a_loop", false)) else "off",
+			"on" if bool(object_state.get("actor_a_override", false)) else "off",
+		]
+	label.text = (
+		"Kokoro Audio Demo\n"
+		+ "Space shoot F spatial M mute L stop\n"
+		+ "R music X destroy/recreate actor\n"
+		+ "1 A step 2 B step 3 surface 4 speed\n"
+		+ "5 loop 6 override 7 clear 8 importance\n"
+		+ actor_a_line + "\n"
+		+ actor_a_flags + "\n"
+		+ "Actor B: %s  speed %.2f  bias %d\n"
+		+ "Last instance: %s\n"
+		+ "Voices %d (peak %d)  Plays %d  Stolen %d\n"
+		+ "Audio %.2fs  Peak %.2f  Music %s"
+	) % [
+		str(object_state.get("actor_b_surface", "Wood")),
+		float(object_state.get("actor_b_speed", 0.0)),
+		int(object_state.get("actor_b_bias", 0)),
+		instance_status,
+		stats.get("active_voices", 0),
+		stats.get("peak_voices", 0),
+		stats.get("total_plays", 0),
+		stats.get("stolen_voices", 0),
+		stats.get("audio_time_seconds", 0.0),
+		stats.get("master_peak", 0.0),
+		"muted" if music_muted else "on",
+	]
