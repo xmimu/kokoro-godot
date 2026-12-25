@@ -3,15 +3,17 @@
 [Kokoro](https://github.com/xmimu/kokoro) 的 Godot 4 GDExtension 适配层与演示工程。
 
 - `src/`：GDExtension Rust 适配层（`KokoroAudioManager`、`AudioEvent`、`KokoroAudioEmitter3D` 等）
+- `addons/kokoro/`：可分发的 Godot 插件目录（GDExtension、Autoload 与平台动态库）
 - `demo/`：Godot 4 演示工程，包含 3D 场景、对象/实例、调度、混音与冒烟测试
+- `tools/`：构建与 Demo 同步脚本
 - `docs/GODOT.md`：集成指南、资源属性、Demo 说明与故障排查
 
 ## 构建
 
 ```bash
-./demo/build.sh
+./tools/build.sh
 # Windows PowerShell:
-# ./demo/build.ps1
+# ./tools/build.ps1
 ```
 
 然后用 Godot 4.5+ 打开 `demo/project.godot`。

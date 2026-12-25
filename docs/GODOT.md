@@ -17,7 +17,7 @@ Kokoro 将 Godot 作为第一个官方宿主，但核心运行时完全独立。
 Windows PowerShell 复现命令（仓库根目录；本机 Godot 位于 `D:/Godot/`）：
 
 ```powershell
-./demo/build.ps1
+./tools/build.ps1
 $godot = 'D:/Godot/Godot_v4.8-stable_win64_console.exe'
 & $godot --headless --path demo --import
 if ($LASTEXITCODE -ne 0) { throw "Godot import failed: $LASTEXITCODE" }
@@ -35,13 +35,13 @@ if ($LASTEXITCODE -ne 0) { throw "Godot import failed: $LASTEXITCODE" }
 
 ```bash
 # 仓库根目录执行
-./demo/build.sh
+./tools/build.sh
 
 # 然后用 Godot 4.5+ 打开：
 # demo/project.godot
 ```
 
-Windows PowerShell 使用 `./demo/build.ps1`（默认 Debug，指定 `-Release` 可构建 Release）。`build.sh` 默认构建 Release。两种脚本都会把动态库复制到 `demo/bin/`：
+Windows PowerShell 使用 `./tools/build.ps1`（默认 Debug，指定 `-Release` 可构建 Release）。`build.sh` 默认构建 Release。两种脚本都会把动态库输出到可分发目录 `addons/kokoro/bin/`，并同步到 `demo/addons/kokoro/`：
 
 | 平台 | 输出文件 |
 | --- | --- |
@@ -49,7 +49,7 @@ Windows PowerShell 使用 `./demo/build.ps1`（默认 Debug，指定 `-Release` 
 | Linux | `libkokoro_godot.so` |
 | Windows | `kokoro_godot.dll` |
 
-**首次无界面导入**：Godot 4.8 在 Windows 上首次扫描 Demo 时才发现 GDExtension，立即退出的 `--import` 可能返回 1。上述脚本在 `.godot/extension_list.cfg` 缺失或为空时写入 `res://kokoro.gdextension`，让扩展随引擎启动加载。非空清单原样保留。清理 `.godot/` 后请重新运行构建脚本，再执行导入。该清单由 Godot 管理，无需提交到版本库。
+**首次无界面导入**：Godot 4.8 在 Windows 上首次扫描 Demo 时才发现 GDExtension，立即退出的 `--import` 可能返回 1。上述脚本在 `demo/.godot/extension_list.cfg` 缺失、为空或不包含 `res://addons/kokoro/kokoro.gdextension` 时写入该路径，让扩展随引擎启动加载。清理 `.godot/` 后请重新运行构建脚本，再执行导入。该清单由 Godot 管理，无需提交到版本库。
 
 ### 方式 B：手动构建
 
@@ -59,8 +59,8 @@ cargo build --release -p kokoro-godot
 
 把以下文件放入你的 Godot 工程：
 
-1. 动态库放入 `res://bin/`（或在 `.gdextension` 中改成实际路径）
-2. 复制 `demo/kokoro.gdextension` 到工程根目录（按需修改平台路径）
+1. 动态库放入 `res://addons/kokoro/bin/`（或在 `.gdextension` 中改成实际路径）
+2. 复制 `addons/kokoro/kokoro.gdextension` 到工程的 `addons/kokoro/` 目录（按需修改平台路径）
 3. 创建 Autoload 脚本（见下）
 
 `kokoro.gdextension` 内容：
@@ -72,19 +72,19 @@ compatibility_minimum = 4.5
 reloadable = true
 
 [libraries]
-macos.debug = "res://bin/libkokoro_godot.dylib"
-macos.release = "res://bin/libkokoro_godot.dylib"
-windows.debug.x86_64 = "res://bin/kokoro_godot.dll"
-windows.release.x86_64 = "res://bin/kokoro_godot.dll"
-linux.debug.x86_64 = "res://bin/libkokoro_godot.so"
-linux.release.x86_64 = "res://bin/libkokoro_godot.so"
+macos.debug = "res://addons/kokoro/bin/libkokoro_godot.dylib"
+macos.release = "res://addons/kokoro/bin/libkokoro_godot.dylib"
+windows.debug.x86_64 = "res://addons/kokoro/bin/kokoro_godot.dll"
+windows.release.x86_64 = "res://addons/kokoro/bin/kokoro_godot.dll"
+linux.debug.x86_64 = "res://addons/kokoro/bin/libkokoro_godot.so"
+linux.release.x86_64 = "res://addons/kokoro/bin/libkokoro_godot.so"
 ```
 
 ---
 
 ## 3. 设置 Autoload
 
-`KokoroAudioManager` 是一个 `Node` 类；Godot 的 Autoload 需要一个脚本或场景，因此创建 `res://addons/kokoro/audio_manager.gd`：
+`KokoroAudioManager` 是一个 `Node` 类；Godot 的 Autoload 需要一个脚本或场景，因此创建或复制 `res://addons/kokoro/audio_manager.gd`（仓库根目录 `addons/kokoro/` 已提供）：
 
 ```gdscript
 extends KokoroAudioManager
@@ -326,7 +326,7 @@ func _on_shoot() -> void:
 工程位置：`demo/`
 
 ```bash
-./demo/build.sh
+./tools/build.sh
 # Godot 4.5+ 打开 demo/project.godot
 ```
 

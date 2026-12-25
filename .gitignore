@@ -4,6 +4,10 @@
 .vscode/
 .idea/
 demo/.godot/
+demo/addons/kokoro/
 demo/bin/*.dylib
 demo/bin/*.so
 demo/bin/*.dll
+addons/kokoro/bin/*.dylib
+addons/kokoro/bin/*.so
+addons/kokoro/bin/*.dll
