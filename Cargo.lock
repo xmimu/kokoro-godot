@@ -126,8 +126,8 @@ checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
 
 [[package]]
 name = "kokoro"
-version = "0.3.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=e100d4931febe8c3240f746bbace4c5f62dea022#e100d4931febe8c3240f746bbace4c5f62dea022"
+version = "0.4.0"
+source = "git+https://github.com/xmimu/kokoro.git?rev=42a4c4ee713834e21b2a04de8d8f7b74b81f7712#42a4c4ee713834e21b2a04de8d8f7b74b81f7712"
 dependencies = [
  "kokoro-assets",
  "kokoro-backend",
@@ -141,8 +141,8 @@ dependencies = [
 
 [[package]]
 name = "kokoro-assets"
-version = "0.3.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=e100d4931febe8c3240f746bbace4c5f62dea022#e100d4931febe8c3240f746bbace4c5f62dea022"
+version = "0.4.0"
+source = "git+https://github.com/xmimu/kokoro.git?rev=42a4c4ee713834e21b2a04de8d8f7b74b81f7712#42a4c4ee713834e21b2a04de8d8f7b74b81f7712"
 dependencies = [
  "kokoro-decoder",
  "kokoro-types",
@@ -151,8 +151,8 @@ dependencies = [
 
 [[package]]
 name = "kokoro-backend"
-version = "0.3.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=e100d4931febe8c3240f746bbace4c5f62dea022#e100d4931febe8c3240f746bbace4c5f62dea022"
+version = "0.4.0"
+source = "git+https://github.com/xmimu/kokoro.git?rev=42a4c4ee713834e21b2a04de8d8f7b74b81f7712#42a4c4ee713834e21b2a04de8d8f7b74b81f7712"
 dependencies = [
  "hound",
  "kokoro-engine",
@@ -162,8 +162,8 @@ dependencies = [
 
 [[package]]
 name = "kokoro-decoder"
-version = "0.3.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=e100d4931febe8c3240f746bbace4c5f62dea022#e100d4931febe8c3240f746bbace4c5f62dea022"
+version = "0.4.0"
+source = "git+https://github.com/xmimu/kokoro.git?rev=42a4c4ee713834e21b2a04de8d8f7b74b81f7712#42a4c4ee713834e21b2a04de8d8f7b74b81f7712"
 dependencies = [
  "kokoro-types",
  "symphonia",
@@ -172,16 +172,16 @@ dependencies = [
 
 [[package]]
 name = "kokoro-dsp"
-version = "0.3.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=e100d4931febe8c3240f746bbace4c5f62dea022#e100d4931febe8c3240f746bbace4c5f62dea022"
+version = "0.4.0"
+source = "git+https://github.com/xmimu/kokoro.git?rev=42a4c4ee713834e21b2a04de8d8f7b74b81f7712#42a4c4ee713834e21b2a04de8d8f7b74b81f7712"
 dependencies = [
  "kokoro-types",
 ]
 
 [[package]]
 name = "kokoro-engine"
-version = "0.3.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=e100d4931febe8c3240f746bbace4c5f62dea022#e100d4931febe8c3240f746bbace4c5f62dea022"
+version = "0.4.0"
+source = "git+https://github.com/xmimu/kokoro.git?rev=42a4c4ee713834e21b2a04de8d8f7b74b81f7712#42a4c4ee713834e21b2a04de8d8f7b74b81f7712"
 dependencies = [
  "kokoro-assets",
  "kokoro-decoder",
@@ -203,8 +203,8 @@ dependencies = [
 
 [[package]]
 name = "kokoro-mixer"
-version = "0.3.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=e100d4931febe8c3240f746bbace4c5f62dea022#e100d4931febe8c3240f746bbace4c5f62dea022"
+version = "0.4.0"
+source = "git+https://github.com/xmimu/kokoro.git?rev=42a4c4ee713834e21b2a04de8d8f7b74b81f7712#42a4c4ee713834e21b2a04de8d8f7b74b81f7712"
 dependencies = [
  "kokoro-dsp",
  "kokoro-types",
@@ -212,13 +212,13 @@ dependencies = [
 
 [[package]]
 name = "kokoro-spatial"
-version = "0.3.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=e100d4931febe8c3240f746bbace4c5f62dea022#e100d4931febe8c3240f746bbace4c5f62dea022"
+version = "0.4.0"
+source = "git+https://github.com/xmimu/kokoro.git?rev=42a4c4ee713834e21b2a04de8d8f7b74b81f7712#42a4c4ee713834e21b2a04de8d8f7b74b81f7712"
 
 [[package]]
 name = "kokoro-types"
-version = "0.3.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=e100d4931febe8c3240f746bbace4c5f62dea022#e100d4931febe8c3240f746bbace4c5f62dea022"
+version = "0.4.0"
+source = "git+https://github.com/xmimu/kokoro.git?rev=42a4c4ee713834e21b2a04de8d8f7b74b81f7712#42a4c4ee713834e21b2a04de8d8f7b74b81f7712"
 
 [[package]]
 name = "lazy_static"
