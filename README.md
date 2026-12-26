@@ -29,3 +29,9 @@ godot --display-driver headless --audio-driver CoreAudio --path demo -- --smoke-
 ```
 
 更多说明见 [docs/GODOT.md](docs/GODOT.md)。
+
+## CI
+
+[GitHub Actions](.github/workflows/ci.yml) 在 Linux、macOS 和 Windows 构建 Release 插件，并在 Linux 用 Godot 4.5.1 无头导入 Demo、运行冒烟测试。测试使用 `Cargo.lock` 锁定的核心版本，不自动跟踪核心仓库的分支。
+
+核心仓库为私有时，需在本仓库配置 Actions secret `KOKORO_READ_TOKEN`，仅授予对 `xmimu/kokoro` 的 Contents 只读权限。工作流仅在下载依赖时使用该凭据。来自 fork 的 PR 无法读取此 secret，需由维护者审查后在受信分支验证。

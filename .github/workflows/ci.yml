@@ -1,0 +1,48 @@
+name: CI
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Fetch locked dependencies
+        shell: bash
+        env:
+          KOKORO_READ_TOKEN: ${{ secrets.KOKORO_READ_TOKEN }}
+          GIT_CONFIG_KEY_0: credential.https://github.com/xmimu/kokoro.git.helper
+          GIT_CONFIG_VALUE_0: >-
+            !f() { if [ "$1" = get ]; then printf "username=x-access-token\npassword=%s\n" "$KOKORO_READ_TOKEN"; fi; }; f
+        run: |
+          if [[ -n "$KOKORO_READ_TOKEN" ]]; then
+            export GIT_CONFIG_COUNT=1
+          fi
+          cargo fetch --locked
+      - name: Build and stage addon (Unix)
+        if: runner.os != 'Windows'
+        run: bash tools/build.sh
+      - name: Build and stage addon (Windows)
+        if: runner.os == 'Windows'
+        run: ./tools/build.ps1 -Release
+      - name: Import demo and run smoke test
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          godot=Godot_v4.5.1-stable_linux.x86_64
+          curl -fL --retry 3 "https://github.com/godotengine/godot/releases/download/4.5.1-stable/$godot.zip" -o godot.zip
+          echo '02ec53d1cc7dbb9cc6355393c61b9ab43d1244751a124f10248a4802830788cd  godot.zip' | sha256sum -c -
+          unzip -q godot.zip
+          ./"$godot" --headless --path demo --import
+          ./"$godot" --headless --path demo -- --smoke-test | tee smoke.log
+          grep -Fq '[SMOKE] RESULT: PASS' smoke.log
