@@ -14,6 +14,8 @@ extends Node3D
 ##   7      - clear Actor A object overrides (falls back to globals)
 ##   8      - cycle Actor A importance bias
 ##   X      - destroy/recreate Actor A audio object
+##   V      - toggle forced virtualization of the music loop
+##   G      - play 3 overlapping SFX.Garden loops to show max-within-radius
 
 const AudioSetup := preload("res://scripts/kokoro_audio_setup.gd")
 const ObjectDemo := preload("res://scripts/object_demo.gd")
@@ -33,6 +35,7 @@ var orbit_time := 0.0
 var hud_timer := 0.0
 var music_voice := 0
 var music_muted := false
+var music_virtual := false
 
 func _ready() -> void:
 	manager = get_node("/root/AudioManager")
@@ -90,6 +93,7 @@ func _process(delta: float) -> void:
 			object_demo.get_hud_state(),
 			object_demo.get_instance_status_text(),
 			music_muted,
+			music_virtual,
 		)
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -107,6 +111,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_L:
 			object_demo.stop_all()
 		KEY_R:
+			music_virtual = false
 			music_voice = manager.play_event("Music.Loop")
 		KEY_1:
 			object_demo.post_footstep_a()
@@ -127,3 +132,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_X:
 			object_demo.toggle_actor_a_object()
 			actor_a_anchor.visible = object_demo.has_actor_a()
+		KEY_V:
+			if music_voice != 0:
+				music_virtual = not music_virtual
+				manager.set_voice_virtual(music_voice, music_virtual)
+		KEY_G:
+			manager.play_event_at("SFX.Garden", Vector3(0.0, 0.0, -2.0))
+			manager.play_event_at("SFX.Garden", Vector3(1.0, 0.0, -2.0))
+			manager.play_event_at("SFX.Garden", Vector3(1.5, 0.0, -2.5))

@@ -135,6 +135,10 @@ pub struct AudioEvent {
     #[export]
     #[init(val = PackedFloat32Array::default())]
     pub rtpc_output_max: PackedFloat32Array,
+    /// Optional Voice Management group id (`-1` = no group).
+    #[export]
+    #[init(val = -1)]
+    pub voice_group: i32,
 }
 
 /// Resource grouping a list of [`AudioEvent`]s.

@@ -4,7 +4,8 @@ use kokoro::dsp::{AudioEffect, Biquad, Chorus, Compressor, Delay, Gain, Limiter,
 use kokoro::engine::{
     AudioObjectId, BankUpdate, ClipDefinition, ConcurrencyMode, ConcurrencySettings, EngineConfig,
     EngineControl, EngineError, EventDefinition, EventInstanceId, EventParameters, LoadMode,
-    LoopMode, PlayOptions, RtpcBinding, RtpcTarget, SelectionMode, SpatialSettings, create_engine,
+    LoopMode, PlayOptions, RtpcBinding, RtpcTarget, SelectionMode, SpatialSettings,
+    VoiceGroupBudget, VoiceManagementConfig, create_engine, create_engine_with_voice_management,
 };
 use kokoro::spatial::{AttenuationModel, SpatialConfig};
 use kokoro::types::{AudioConfig, BusId, EmitterId, VoiceHandle};
@@ -38,6 +39,35 @@ pub struct KokoroAudioManager {
     #[export]
     #[init(val = Array::new())]
     pub banks: Array<Gd<AudioBank>>,
+    /// Enable opt-in 0.4 Voice management (virtualization, groups, radius).
+    #[export]
+    #[init(val = false)]
+    pub voice_management_enabled: bool,
+    /// Logical Voice capacity (0 uses at least 512 or 4x real slots).
+    #[export]
+    #[init(val = 0)]
+    pub max_logical_voices: i32,
+    /// Virtualize voices at or below this estimated gain in dB.
+    #[export]
+    #[init(val = -60.0)]
+    pub virtualize_below_db: f32,
+    /// Realize virtual voices at or above this estimated gain in dB.
+    #[export]
+    #[init(val = -54.0)]
+    pub realize_above_db: f32,
+    /// Parallel arrays describing Voice group budgets.
+    #[export]
+    #[init(val = PackedInt32Array::default())]
+    pub voice_group_ids: PackedInt32Array,
+    #[export]
+    #[init(val = PackedInt32Array::default())]
+    pub voice_group_max_real: PackedInt32Array,
+    #[export]
+    #[init(val = PackedFloat32Array::default())]
+    pub voice_group_radii: PackedFloat32Array,
+    #[export]
+    #[init(val = PackedInt32Array::default())]
+    pub voice_group_max_within_radius: PackedInt32Array,
     control: Option<EngineControl>,
     player: Option<Gd<AudioStreamPlayer>>,
     stream: Option<Gd<MiddlewareAudioStream>>,
@@ -74,6 +104,7 @@ struct EventData {
     cooldown_ms: f32,
     clip_loop_start_frames: Vec<i32>,
     clip_loop_end_frames: Vec<i32>,
+    voice_group: i32,
 }
 
 fn checked_emitter_id(value: i64) -> Option<EmitterId> {
@@ -157,7 +188,20 @@ impl INode for KokoroAudioManager {
         config.max_voices = 128;
         config.max_buses = 64;
 
-        let (control, renderer) = match create_engine(config) {
+        let voice_management = if self.voice_management_enabled {
+            let real = config.max_voices;
+            match self.build_voice_management(real) {
+                Some(management) => Some(management),
+                None => return,
+            }
+        } else {
+            None
+        };
+        let created = match voice_management {
+            Some(management) => create_engine_with_voice_management(config, management),
+            None => create_engine(config),
+        };
+        let (control, renderer) = match created {
             Ok(pair) => pair,
             Err(err) => {
                 godot_error!("Kokoro: failed to create engine: {err}");
@@ -489,6 +533,55 @@ impl KokoroAudioManager {
         }
     }
 
+    /// Forces a voice virtual (`true`) or returns it to normal realization policy.
+    #[func]
+    fn set_voice_virtual(&self, voice: i64, virtualized: bool) -> bool {
+        self.control.as_ref().is_some_and(|control| {
+            report(
+                "set_voice_virtual",
+                control.set_voice_virtual(VoiceHandle(voice.max(0) as u64), virtualized),
+            )
+        })
+    }
+
+    /// Requests virtualization of a looping voice.
+    #[func]
+    fn virtualize_voice(&self, voice: i64) -> bool {
+        self.set_voice_virtual(voice, true)
+    }
+
+    /// Clears forced virtualization and requests realization when eligible.
+    #[func]
+    fn realize_voice(&self, voice: i64) -> bool {
+        self.set_voice_virtual(voice, false)
+    }
+
+    /// Returns the active Voice management creation policy.
+    #[func]
+    fn voice_management_config(&self) -> VarDictionary {
+        let mut dict = VarDictionary::new();
+        let Some(config) = self
+            .control
+            .as_ref()
+            .and_then(|control| control.voice_management_config())
+        else {
+            dict.set("enabled", false);
+            return dict;
+        };
+        dict.set("enabled", true);
+        dict.set("max_logical_voices", config.max_logical_voices as i64);
+        dict.set("virtualize_below_db", config.virtualize_below_db);
+        dict.set("realize_above_db", config.realize_above_db);
+        dict.set("group_count", config.groups.len() as i64);
+        dict.set("radius_buckets", config.radius_buckets as i64);
+        dict.set(
+            "radius_bucket_capacity",
+            config.radius_bucket_capacity as i64,
+        );
+        dict.set("max_radius_checks", config.max_radius_checks as i64);
+        dict
+    }
+
     /// Sets a voice's pitch multiplier.
     #[func]
     fn set_voice_pitch(&self, voice: i64, pitch: f32) {
@@ -710,10 +803,36 @@ impl KokoroAudioManager {
             return dict;
         };
         let stats = control.stats();
+        let diagnostics = control.voice_management_diagnostics();
         dict.set("active_voices", stats.active_voices as i64);
         dict.set("scheduled_voices", stats.scheduled_voices as i64);
         dict.set("late_plays", stats.late_plays as i64);
         dict.set("block_number", stats.block_number as i64);
+        dict.set(
+            "voice_management",
+            control.voice_management_config().is_some(),
+        );
+        dict.set("real_voices", diagnostics.real_voices as i64);
+        dict.set("virtual_voices", diagnostics.virtual_voices as i64);
+        dict.set("peak_real_voices", diagnostics.peak_real_voices as i64);
+        dict.set(
+            "peak_virtual_voices",
+            diagnostics.peak_virtual_voices as i64,
+        );
+        dict.set("virtualizations", diagnostics.virtualizations as i64);
+        dict.set("realizations", diagnostics.realizations as i64);
+        dict.set("radius_checks", diagnostics.radius_checks as i64);
+        dict.set("radius_deferred", diagnostics.radius_deferred as i64);
+        dict.set(
+            "radius_bucket_overflows",
+            diagnostics.radius_bucket_overflows as i64,
+        );
+        dict.set("source_frames_read", diagnostics.source_frames_read as i64);
+        dict.set(
+            "rendered_voice_blocks",
+            diagnostics.rendered_voice_blocks as i64,
+        );
+        dict.set("dsp_calls", diagnostics.dsp_calls as i64);
         let (sessions, bytes) = control.stream_usage();
         dict.set("stream_sessions", sessions as i64);
         dict.set("stream_buffer_bytes", bytes as i64);
@@ -1152,6 +1271,54 @@ fn report(operation: &str, result: Result<(), EngineError>) -> bool {
 }
 
 impl KokoroAudioManager {
+    fn build_voice_management(&self, real_voices: usize) -> Option<VoiceManagementConfig> {
+        let logical = if self.max_logical_voices <= 0 {
+            real_voices.saturating_mul(4).max(512)
+        } else {
+            self.max_logical_voices as usize
+        };
+        if logical < real_voices {
+            godot_error!(
+                "Kokoro: max_logical_voices ({logical}) must be >= real voices ({real_voices})"
+            );
+            return None;
+        }
+        let ids = self.voice_group_ids.as_slice();
+        let max_real = self.voice_group_max_real.as_slice();
+        let radii = self.voice_group_radii.as_slice();
+        let max_within = self.voice_group_max_within_radius.as_slice();
+        let count = ids.len();
+        if max_real.len() != count
+            || (!radii.is_empty() && radii.len() != count)
+            || (!max_within.is_empty() && max_within.len() != count)
+        {
+            godot_error!("Kokoro: invalid Voice group parallel arrays");
+            return None;
+        }
+        let mut management = VoiceManagementConfig::new(logical);
+        management.virtualize_below_db = self.virtualize_below_db;
+        management.realize_above_db = self.realize_above_db;
+        for (index, &id) in ids.iter().enumerate() {
+            let &budget = max_real.get(index)?;
+            if id < 0 || budget <= 0 {
+                godot_error!("Kokoro: invalid Voice group id or max real budget");
+                return None;
+            }
+            let mut group = VoiceGroupBudget::new(id as u32, budget as usize);
+            let radius = radii.get(index).copied().unwrap_or(0.0);
+            let max_count = max_within.get(index).copied().unwrap_or(0);
+            if max_count > 0 {
+                if radius <= 0.0 || !radius.is_finite() {
+                    godot_error!("Kokoro: invalid Voice group radius");
+                    return None;
+                }
+                group = group.with_max_within_radius(radius, max_count as usize);
+            }
+            management.groups.push(group);
+        }
+        Some(management)
+    }
+
     fn release_runtime(&mut self) {
         if let Some(player) = &mut self.player {
             player.stop();
@@ -1293,6 +1460,7 @@ impl KokoroAudioManager {
                 cooldown_ms: event.cooldown_ms,
                 clip_loop_start_frames: event.clip_loop_start_frames.as_slice().to_vec(),
                 clip_loop_end_frames: event.clip_loop_end_frames.as_slice().to_vec(),
+                voice_group: event.voice_group,
             }
         };
 
@@ -1475,6 +1643,9 @@ impl KokoroAudioManager {
         definition.volume_randomization = data.volume_randomization;
         definition.pitch_randomization = data.pitch_randomization;
         definition.cooldown_ms = data.cooldown_ms;
+        if data.voice_group >= 0 {
+            definition.voice_group = Some(data.voice_group as u32);
+        }
 
         Some(definition)
     }

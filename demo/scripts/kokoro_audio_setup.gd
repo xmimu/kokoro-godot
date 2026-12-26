@@ -37,6 +37,16 @@ func setup(manager: KokoroAudioManager) -> AudioEvent:
 	actor_loop_event.pitch_randomization = 0.0
 	_add_rtpc(actor_loop_event, "Speed", 1, 0.0, 1.0, 0.75, 1.25)
 	manager.add_event(actor_loop_event)
+	var garden_event := _make_event(
+		"SFX.Garden",
+		["res://audio/pickup.wav"],
+		"SFX", true, true, 0, PackedFloat32Array(), 0.5, 1.0, 0, false)
+	garden_event.voice_group = 7
+	garden_event.volume_randomization = 0.0
+	garden_event.pitch_randomization = 0.0
+	garden_event.fade_in_ms = 10.0
+	garden_event.fade_out_ms = 80.0
+	manager.add_event(garden_event)
 
 	_configure_bus_effects(manager)
 	manager.set_switch("Surface", GLOBAL_SURFACE)

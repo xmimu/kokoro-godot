@@ -183,6 +183,7 @@ func _ready() -> void:
 | `cooldown_ms` | `float` | `0.0` | 同一 Event 两次成功播放之间的最小间隔（ms） |
 | `clip_loop_start_frames` | `PackedInt32Array` | 空 | 按 Clip 对齐的循环起点（帧，0 表示素材开头）；解码与 Streaming 资产均生效 |
 | `clip_loop_end_frames` | `PackedInt32Array` | 空 | 按 Clip 对齐的循环终点（帧，`<=0` 表示素材结尾）；解码与 Streaming 资产均生效 |
+| `voice_group` | `int` | `-1` | 可选 Voice Management 组 ID（`-1` 表示不分组），与 Manager 的组预算对应 |
 
 ### 4.4 音频文件与导出
 
@@ -198,6 +199,33 @@ func _ready() -> void:
 ## 5. GDScript API
 
 ### `AudioManager`（`/root/AudioManager`）
+
+#### Voice 管理（0.4 opt-in）
+
+Manager 导出属性 `voice_management_enabled`（默认 `false`）、`max_logical_voices`、`virtualize_below_db`、`realize_above_db`，以及用于组预算的并行数组 `voice_group_ids`、`voice_group_max_real`、`voice_group_radii`、`voice_group_max_within_radius`。启用后创建引擎使用 `create_engine_with_voice_management`；`AudioEvent.voice_group` 把事件加入对应组，半径规则按同组声源世界坐标计算并在每条声源的半径边界内限制真实槽数量。
+
+```gdscript
+manager.voice_management_enabled = true
+manager.max_logical_voices = 256
+manager.voice_group_ids = PackedInt32Array([7])
+manager.voice_group_max_real = PackedInt32Array([2])
+manager.voice_group_radii = PackedFloat32Array([8.0])
+manager.voice_group_max_within_radius = PackedInt32Array([2])
+
+var handle := manager.play_event_at("SFX.Garden", Vector3(1, 0, -2))
+manager.virtualize_voice(handle)   # 显式降级，仍强制真实/组/半径硬上限
+manager.realize_voice(handle)      # 恢复正常恢复策略
+manager.set_voice_virtual(handle, true)
+
+var config: Dictionary = manager.voice_management_config()
+var stats: Dictionary = manager.stats()
+# stats 额外包含 real_voices / virtual_voices / peak_real_voices / peak_virtual_voices /
+# virtualizations / realizations / radius_checks / radius_deferred /
+# radius_bucket_overflows / source_frames_read / rendered_voice_blocks / dsp_calls
+```
+
+Demo 通过 `demo/demo_audio_manager.gd` 在 Autoload `_enter_tree()` 中启用 Voice 管理（`max_logical_voices=256`，组 7 `max_real=2 / radius=8 / max_within_radius=2`），插件本身的默认仍为关闭。Demo 中 `V` 切换音乐循环的强制虚拟化/恢复，`G` 在半径邻域内播放 3 条 `SFX.Garden` 观察组与半径限制；HUD 与 `smoke_test.gd` 覆盖配置查询、诊断字段、虚拟/恢复与半径组。
+
 
 #### 播放控制
 

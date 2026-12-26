@@ -31,7 +31,8 @@ func update(
 	stats: Dictionary,
 	object_state: Dictionary,
 	instance_status: String,
-	music_muted: bool
+	music_muted: bool,
+	music_virtual: bool
 ) -> void:
 	var actor_a_line := "Actor A: destroyed"
 	var actor_a_flags := "  loop off  override off"
@@ -48,14 +49,16 @@ func update(
 	label.text = (
 		"Kokoro Audio Demo\n"
 		+ "Space shoot F spatial M mute L stop\n"
-		+ "R music X destroy/recreate actor\n"
+		+ "R music V virtual X destroy/recreate actor\n"
+		+ "G 3 garden loops near radius boundary\n"
 		+ "1 A step 2 B step 3 surface 4 speed\n"
 		+ "5 loop 6 override 7 clear 8 importance\n"
 		+ actor_a_line + "\n"
 		+ actor_a_flags + "\n"
 		+ "Actor B: %s  speed %.2f  bias %d\n"
 		+ "Last instance: %s\n"
-		+ "Voices %d (peak %d)  Plays %d  Stolen %d\n"
+		+ "Voices %d (peak %d)  Real %d Virtual %d  Plays %d  Stolen %d\n"
+		+ "Virtualize %d Realize %d  Radius checks %d deferred %d\n"
 		+ "Audio %.2fs  Peak %.2f  Music %s"
 	) % [
 		str(object_state.get("actor_b_surface", "Wood")),
@@ -64,9 +67,15 @@ func update(
 		instance_status,
 		stats.get("active_voices", 0),
 		stats.get("peak_voices", 0),
+		stats.get("real_voices", 0),
+		stats.get("virtual_voices", 0),
 		stats.get("total_plays", 0),
 		stats.get("stolen_voices", 0),
+		stats.get("virtualizations", 0),
+		stats.get("realizations", 0),
+		stats.get("radius_checks", 0),
+		stats.get("radius_deferred", 0),
 		stats.get("audio_time_seconds", 0.0),
 		stats.get("master_peak", 0.0),
-		"muted" if music_muted else "on",
+		"virtualized" if music_virtual else ("muted" if music_muted else "on"),
 	]

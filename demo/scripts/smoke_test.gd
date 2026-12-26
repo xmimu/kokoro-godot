@@ -29,6 +29,53 @@ func run(
 	print("[SMOKE] after sfx: ", stats_sfx)
 
 	var ok := true
+	var vm_config: Dictionary = manager.voice_management_config()
+	print("[SMOKE] voice management config: ", vm_config)
+	if not bool(vm_config.get("enabled", false)):
+		print("[SMOKE] FAIL: voice management not enabled")
+		ok = false
+	for key in [
+		"real_voices", "virtual_voices", "peak_real_voices", "peak_virtual_voices",
+		"virtualizations", "realizations", "radius_checks", "radius_deferred",
+		"radius_bucket_overflows", "source_frames_read", "rendered_voice_blocks", "dsp_calls",
+	]:
+		if not stats_sfx.has(key):
+			print("[SMOKE] FAIL: missing voice diagnostics key ", key)
+			ok = false
+	# The music voice has a per-voice effect, so use a plain Garden loop for
+	# explicit virtualization control.
+	var garden_a: int = manager.play_event_at("SFX.Garden", Vector3(0.0, 0.0, -2.0))
+	await tree.create_timer(0.15).timeout
+	if garden_a <= 0 or not manager.virtualize_voice(garden_a):
+		print("[SMOKE] FAIL: virtualize_voice command failed")
+		ok = false
+	await tree.create_timer(0.25).timeout
+	var vm_after_virtual: Dictionary = manager.stats()
+	print("[SMOKE] after virtualize: ", vm_after_virtual)
+	if int(vm_after_virtual.get("virtual_voices", 0)) < 1 or int(vm_after_virtual.get("virtualizations", 0)) < 1:
+		print("[SMOKE] FAIL: garden loop did not virtualize")
+		ok = false
+	if not manager.realize_voice(garden_a):
+		print("[SMOKE] FAIL: realize_voice command failed")
+		ok = false
+	await tree.create_timer(0.3).timeout
+	var vm_after_realize: Dictionary = manager.stats()
+	print("[SMOKE] after realize: ", vm_after_realize)
+	if int(vm_after_realize.get("realizations", 0)) < 1 or int(vm_after_realize.get("real_voices", 0)) < 1:
+		print("[SMOKE] FAIL: garden loop did not realize again")
+		ok = false
+	var garden_b: int = manager.play_event_at("SFX.Garden", Vector3(1.0, 0.0, -2.0))
+	var garden_c: int = manager.play_event_at("SFX.Garden", Vector3(1.5, 0.0, -2.5))
+	await tree.create_timer(0.25).timeout
+	var vm_after_radius: Dictionary = manager.stats()
+	print("[SMOKE] after radius cluster: ", vm_after_radius)
+	if garden_b <= 0 or garden_c <= 0 or int(vm_after_radius.get("radius_checks", 0)) <= 0 or int(vm_after_radius.get("virtual_voices", 0)) < 1:
+		print("[SMOKE] FAIL: radius group demo did not run")
+		ok = false
+	manager.stop(garden_a)
+	manager.stop(garden_b)
+	manager.stop(garden_c)
+	await tree.create_timer(0.25).timeout
 	music_event.volume = 0.4
 	manager.events.append(music_event)
 	if not manager.reload_events():
@@ -41,7 +88,7 @@ func run(
 		if voice_event.get("voice") == duplicate_voice and voice_event.get("reason") == "Concurrency":
 			rejected = true
 		voice_event = manager.poll_voice_event()
-	if not rejected or manager.stats().get("total_plays") != stats_sfx.get("total_plays"):
+	if not rejected or manager.stats().get("total_plays") != vm_after_radius.get("total_plays"):
 		print("[SMOKE] FAIL: reload bypassed Music.Loop concurrency")
 		ok = false
 	music_event.steal_oldest = true
