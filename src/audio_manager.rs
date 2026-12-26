@@ -4,8 +4,9 @@ use kokoro::dsp::{AudioEffect, Biquad, Chorus, Compressor, Delay, Gain, Limiter,
 use kokoro::engine::{
     AudioObjectId, BankUpdate, ClipDefinition, ConcurrencyMode, ConcurrencySettings, EngineConfig,
     EngineControl, EngineError, EventDefinition, EventInstanceId, EventParameters, LoadMode,
-    LoopMode, PlayOptions, RtpcBinding, RtpcTarget, SelectionMode, SpatialSettings,
-    VoiceGroupBudget, VoiceManagementConfig, create_engine, create_engine_with_voice_management,
+    LoopMode, PlayOptions, RealizePolicy, RtpcBinding, RtpcTarget, SelectionMode, SpatialSettings,
+    VoiceGroupBudget, VoiceManagementConfig, VoicePolicy, create_engine,
+    create_engine_with_voice_management,
 };
 use kokoro::spatial::{AttenuationModel, SpatialConfig};
 use kokoro::types::{AudioConfig, BusId, EmitterId, VoiceHandle};
@@ -55,6 +56,19 @@ pub struct KokoroAudioManager {
     #[export]
     #[init(val = -54.0)]
     pub realize_above_db: f32,
+    #[export]
+    #[init(val = 0.0)]
+    pub virtualize_fade_ms: f32,
+    #[export]
+    #[init(val = 5.0)]
+    pub realize_fade_ms: f32,
+    #[export]
+    #[init(val = 20.0)]
+    pub evaluation_interval_ms: f32,
+    /// Per-voice effect resident memory budget in bytes (0 = 16 MiB default).
+    #[export]
+    #[init(val = 0)]
+    pub max_effect_memory_bytes: i64,
     /// Parallel arrays describing Voice group budgets.
     #[export]
     #[init(val = PackedInt32Array::default())]
@@ -62,6 +76,9 @@ pub struct KokoroAudioManager {
     #[export]
     #[init(val = PackedInt32Array::default())]
     pub voice_group_max_real: PackedInt32Array,
+    #[export]
+    #[init(val = PackedInt32Array::default())]
+    pub voice_group_reserved_real: PackedInt32Array,
     #[export]
     #[init(val = PackedFloat32Array::default())]
     pub voice_group_radii: PackedFloat32Array,
@@ -105,6 +122,10 @@ struct EventData {
     clip_loop_start_frames: Vec<i32>,
     clip_loop_end_frames: Vec<i32>,
     voice_group: i32,
+    below_threshold_policy: i32,
+    over_limit_policy: i32,
+    on_realize_policy: i32,
+    max_virtual_ms: f32,
 }
 
 fn checked_emitter_id(value: i64) -> Option<EmitterId> {
@@ -190,6 +211,9 @@ impl INode for KokoroAudioManager {
 
         let voice_management = if self.voice_management_enabled {
             let real = config.max_voices;
+            if self.max_effect_memory_bytes > 0 {
+                config.max_effect_memory_bytes = self.max_effect_memory_bytes as usize;
+            }
             match self.build_voice_management(real) {
                 Some(management) => Some(management),
                 None => return,
@@ -572,6 +596,9 @@ impl KokoroAudioManager {
         dict.set("max_logical_voices", config.max_logical_voices as i64);
         dict.set("virtualize_below_db", config.virtualize_below_db);
         dict.set("realize_above_db", config.realize_above_db);
+        dict.set("virtualize_fade_ms", config.virtualize_fade_ms);
+        dict.set("realize_fade_ms", config.realize_fade_ms);
+        dict.set("evaluation_interval_ms", config.evaluation_interval_ms);
         dict.set("group_count", config.groups.len() as i64);
         dict.set("radius_buckets", config.radius_buckets as i64);
         dict.set(
@@ -579,6 +606,10 @@ impl KokoroAudioManager {
             config.radius_bucket_capacity as i64,
         );
         dict.set("max_radius_checks", config.max_radius_checks as i64);
+        dict.set(
+            "resident_effect_bytes_max",
+            self.max_effect_memory_bytes.max(16 * 1024 * 1024),
+        );
         dict
     }
 
@@ -833,6 +864,13 @@ impl KokoroAudioManager {
             diagnostics.rendered_voice_blocks as i64,
         );
         dict.set("dsp_calls", diagnostics.dsp_calls as i64);
+        dict.set(
+            "resident_effect_bytes",
+            diagnostics.resident_effect_bytes as i64,
+        );
+        dict.set("paused_voices", diagnostics.paused_voices as i64);
+        dict.set("draining_voices", diagnostics.draining_voices as i64);
+        dict.set("preparing_streams", diagnostics.preparing_streams as i64);
         let (sessions, bytes) = control.stream_usage();
         dict.set("stream_sessions", sessions as i64);
         dict.set("stream_buffer_bytes", bytes as i64);
@@ -1285,10 +1323,12 @@ impl KokoroAudioManager {
         }
         let ids = self.voice_group_ids.as_slice();
         let max_real = self.voice_group_max_real.as_slice();
+        let reserved = self.voice_group_reserved_real.as_slice();
         let radii = self.voice_group_radii.as_slice();
         let max_within = self.voice_group_max_within_radius.as_slice();
         let count = ids.len();
         if max_real.len() != count
+            || (!reserved.is_empty() && reserved.len() != count)
             || (!radii.is_empty() && radii.len() != count)
             || (!max_within.is_empty() && max_within.len() != count)
         {
@@ -1298,13 +1338,18 @@ impl KokoroAudioManager {
         let mut management = VoiceManagementConfig::new(logical);
         management.virtualize_below_db = self.virtualize_below_db;
         management.realize_above_db = self.realize_above_db;
+        management.virtualize_fade_ms = self.virtualize_fade_ms;
+        management.realize_fade_ms = self.realize_fade_ms;
+        management.evaluation_interval_ms = self.evaluation_interval_ms;
         for (index, &id) in ids.iter().enumerate() {
             let &budget = max_real.get(index)?;
             if id < 0 || budget <= 0 {
                 godot_error!("Kokoro: invalid Voice group id or max real budget");
                 return None;
             }
-            let mut group = VoiceGroupBudget::new(id as u32, budget as usize);
+            let reserved = reserved.get(index).copied().unwrap_or(0).max(0) as usize;
+            let mut group = VoiceGroupBudget::new(id as u32, budget as usize)
+                .with_reserved_real_voices(reserved);
             let radius = radii.get(index).copied().unwrap_or(0.0);
             let max_count = max_within.get(index).copied().unwrap_or(0);
             if max_count > 0 {
@@ -1461,6 +1506,10 @@ impl KokoroAudioManager {
                 clip_loop_start_frames: event.clip_loop_start_frames.as_slice().to_vec(),
                 clip_loop_end_frames: event.clip_loop_end_frames.as_slice().to_vec(),
                 voice_group: event.voice_group,
+                below_threshold_policy: event.below_threshold_policy,
+                over_limit_policy: event.over_limit_policy,
+                on_realize_policy: event.on_realize_policy,
+                max_virtual_ms: event.max_virtual_ms,
             }
         };
 
@@ -1645,6 +1694,36 @@ impl KokoroAudioManager {
         definition.cooldown_ms = data.cooldown_ms;
         if data.voice_group >= 0 {
             definition.voice_group = Some(data.voice_group as u32);
+        }
+        let map_action = |code: i32| match code {
+            0 => Some(VoicePolicy::ContinueToPlay),
+            1 => Some(VoicePolicy::Kill),
+            2 => Some(VoicePolicy::Virtualize),
+            3 => Some(VoicePolicy::KillIfFiniteElseVirtual),
+            _ => None,
+        };
+        let Some(below) = map_action(data.below_threshold_policy) else {
+            godot_error!("Kokoro: invalid below_threshold_policy in '{}'", data.name);
+            return None;
+        };
+        let Some(over) = map_action(data.over_limit_policy) else {
+            godot_error!("Kokoro: invalid over_limit_policy in '{}'", data.name);
+            return None;
+        };
+        definition.below_threshold = below;
+        definition.over_limit = over;
+        match data.on_realize_policy {
+            -1 => {}
+            0 => definition.set_on_realize(RealizePolicy::Restart),
+            1 => definition.set_on_realize(RealizePolicy::Resume),
+            2 => definition.set_on_realize(RealizePolicy::PlayFromElapsedTime),
+            _ => {
+                godot_error!("Kokoro: invalid on_realize_policy in '{}'", data.name);
+                return None;
+            }
+        }
+        if data.max_virtual_ms > 0.0 {
+            definition.max_virtual_ms = Some(data.max_virtual_ms);
         }
 
         Some(definition)

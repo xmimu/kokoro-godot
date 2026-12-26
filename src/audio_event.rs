@@ -139,6 +139,21 @@ pub struct AudioEvent {
     #[export]
     #[init(val = -1)]
     pub voice_group: i32,
+    /// Below-threshold policy: 0 Continue, 1 Kill, 2 Virtualize, 3 KillIfFiniteElseVirtual.
+    #[export]
+    #[init(val = 3)]
+    pub below_threshold_policy: i32,
+    /// Over-limit policy: 1 Kill, 2 Virtualize, 3 KillIfFiniteElseVirtual.
+    #[export]
+    #[init(val = 3)]
+    pub over_limit_policy: i32,
+    /// On-realize source rule: -1 auto, 0 Restart, 1 Resume, 2 PlayFromElapsedTime.
+    #[export]
+    #[init(val = -1)]
+    pub on_realize_policy: i32,
+    /// Finite virtual timeout in milliseconds (`<= 0` = none).
+    #[export]
+    pub max_virtual_ms: f32,
 }
 
 /// Resource grouping a list of [`AudioEvent`]s.

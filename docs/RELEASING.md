@@ -5,7 +5,7 @@
 | 本仓库版本 | 核心 `kokoro` 版本 | Godot |
 | --- | --- | --- |
 | `0.3.x` | `v0.3.0`（`kokoro` 门面 crate，`default-features = false`） | 4.5+（`godot` crate `api-4-5`，4.7.2 实测） |
-| 当前 `main`（0.4 适配，未发布） | 核心 commit `b84259e167f327ab2295645a75fa8119ce1db9ff`（Voice management 配置/诊断/控制 APIs） | 4.5+；需在真实 Godot 4.8 环境复跑 Dummy/WASAPI/CoreAudio smoke |
+| 当前 `main`（0.4 适配，未发布） | 核心 commit `e100d4931febe8c3240f746bbace4c5f62dea022`（Voice management 配置/诊断/控制 APIs） | 4.5+；需在真实 Godot 4.8 环境复跑 Dummy/WASAPI/CoreAudio smoke |
 
 - 本仓库版本与核心 `kokoro` tag 独立维护；每次升级核心 tag 都要更新 `Cargo.toml`、`Cargo.lock` 与本表。
 - GDExtension 动态库兼容性取决于 Godot 版本与平台/架构；目前验证平台为 macOS（Godot 4.7.2）、Windows x86_64（Godot 4.8 历史验证）。
