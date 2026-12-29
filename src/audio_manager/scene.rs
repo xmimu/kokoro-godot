@@ -1,7 +1,11 @@
 //! Main-thread translation of Godot scene data into Kokoro control calls.
 use super::*;
+use kokoro::engine::ResamplingQuality;
 use kokoro::engine::{BusRtpcBinding, BusRtpcTarget, BusSendState, MAX_REVERB_ZONES, Occlusion};
-use kokoro::spatial::{Listener, MAX_LISTENERS, ReverbZone, SpatialListener};
+use kokoro::spatial::{
+    BinauralMode, HrirBank, HrirDirection, Listener, MAX_HRIR_DIRECTIONS, MAX_HRIR_TAPS,
+    MAX_LISTENERS, ReverbZone, SpatialListener,
+};
 
 fn number(d: &VarDictionary, key: &str) -> Option<f32> {
     let v = d.get(key)?;
@@ -87,6 +91,111 @@ fn rows<T>(
 
 #[godot_api(secondary)]
 impl KokoroAudioManager {
+    /// Explicit parent selection for mix groups. Existing buses cannot be reparented.
+    #[func]
+    fn create_bus(&self, name: GString, parent: GString) -> bool {
+        let Some(c) = &self.control else {
+            return false;
+        };
+        let Some(parent) = bus(c, &parent.to_string()) else {
+            return false;
+        };
+        report(
+            "create_bus",
+            c.create_bus(&name.to_string(), Some(parent)).map(|_| ()),
+        )
+    }
+
+    #[func]
+    fn set_bus_latency_compensation(&self, name: GString, max_frames: i64) -> bool {
+        let Some(c) = &self.control else {
+            return false;
+        };
+        let (Some(id), Ok(frames)) = (bus(c, &name.to_string()), usize::try_from(max_frames))
+        else {
+            return false;
+        };
+        report(
+            "set_bus_latency_compensation",
+            c.set_bus_latency_compensation(id, frames),
+        )
+    }
+
+    #[func]
+    fn set_resampling_quality(&self, quality: i32) -> bool {
+        let quality = match quality {
+            0 => ResamplingQuality::Linear,
+            1 => ResamplingQuality::Balanced,
+            2 => ResamplingQuality::High,
+            _ => return false,
+        };
+        self.control
+            .as_ref()
+            .is_some_and(|c| report("set_resampling_quality", c.set_resampling_quality(quality)))
+    }
+
+    #[func]
+    fn set_binaural(&self, enabled: bool, tap_budget: i64) -> bool {
+        let Ok(budget) = usize::try_from(tap_budget) else {
+            return false;
+        };
+        let mode = if enabled {
+            BinauralMode::Parametric
+        } else {
+            BinauralMode::Off
+        };
+        self.control
+            .as_ref()
+            .is_some_and(|c| report("set_binaural", c.set_binaural_with_budget(mode, budget)))
+    }
+
+    /// Each dictionary contains a listener-local Vector3 and two PackedFloat32Arrays.
+    #[func]
+    fn set_hrir(&self, sample_rate: i64, points: VarArray, tap_budget: i64) -> bool {
+        let (Some(c), Ok(budget)) = (&self.control, usize::try_from(tap_budget)) else {
+            return false;
+        };
+        if sample_rate != i64::from(c.audio_config().sample_rate) {
+            return false;
+        }
+        let Some(responses) = rows(&points, MAX_HRIR_DIRECTIONS, |d| {
+            let direction = d.get("direction")?.try_to::<Vector3>().ok()?.to_array();
+            let left = d.get("left")?.try_to::<PackedFloat32Array>().ok()?;
+            let right = d.get("right")?.try_to::<PackedFloat32Array>().ok()?;
+            (left.len() == right.len() && (1..=MAX_HRIR_TAPS).contains(&left.len()))
+                .then_some((direction, left, right))
+        }) else {
+            return false;
+        };
+        let views: Vec<_> = responses
+            .iter()
+            .map(|(direction, left, right)| HrirDirection {
+                direction: *direction,
+                left: left.as_slice(),
+                right: right.as_slice(),
+            })
+            .collect();
+        let Ok(bank) = HrirBank::new(c.audio_config().sample_rate, &views) else {
+            return false;
+        };
+        report(
+            "set_hrir",
+            c.set_binaural_with_budget(BinauralMode::Hrir(bank), budget),
+        )
+    }
+
+    #[func]
+    fn set_emitter_occlusion_filtered(
+        &self,
+        id: i64,
+        slot: i32,
+        sample_frame: i64,
+        amount: f32,
+        cutoff_hz: f32,
+    ) -> bool {
+        self.occlusion(id, slot, sample_frame, amount, Some(cutoff_hz))
+    }
+
     #[func]
     fn bind_bus_rtpc(
         &self,
@@ -197,6 +306,17 @@ impl KokoroAudioManager {
 
     #[func]
     fn set_emitter_occlusion(&self, id: i64, slot: i32, sample_frame: i64, amount: f32) -> bool {
+        self.occlusion(id, slot, sample_frame, amount, None)
+    }
+
+    fn occlusion(
+        &self,
+        id: i64,
+        slot: i32,
+        sample_frame: i64,
+        amount: f32,
+        cutoff_hz: Option<f32>,
+    ) -> bool {
         let (Some(id), Ok(slot), Ok(sample_frame)) = (
             checked_emitter_id(id),
             usize::try_from(slot),
@@ -207,13 +327,14 @@ impl KokoroAudioManager {
         self.control.as_ref().is_some_and(|c| {
             report(
                 "set_emitter_occlusion",
-                c.set_emitter_occlusion(
+                c.set_emitter_occlusion_filtered(
                     id,
                     slot,
                     Occlusion {
                         sample_frame,
                         amount,
                     },
+                    cutoff_hz,
                 ),
             )
         })

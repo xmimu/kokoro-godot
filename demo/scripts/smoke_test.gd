@@ -322,8 +322,14 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	step.attenuation_curve = PackedVector2Array([Vector2(0.5, 0.7)])
 	if not manager.validate_bank(bank).is_empty() or not manager.add_event(step):
 		return false
-	manager.set_bus_volume("Room", 1.0)
-	manager.set_bus_volume("ProbeOut", 1.0)
+	if not manager.create_bus("ProbeGroup", "Master") or not manager.create_bus("Room", "ProbeGroup") or not manager.create_bus("ProbeOut", "ProbeGroup"):
+		return false
+	if not manager.set_bus_latency_compensation("ProbeGroup", 1024):
+		return false
+	if not manager.set_resampling_quality(2) or manager.set_resampling_quality(3):
+		return false
+	if not manager.set_binaural(true, 32768):
+		return false
 	manager.set_bus_mute("ProbeDry", true)
 	manager.add_lowpass_effect("Room", 7000, 0.7)
 	var routes := [{"source":"SFX", "target":"Reverb", "gain":0.25}]
@@ -347,10 +353,15 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	var ok := manager.set_listeners([{"camera":camera, "anchor":Vector3.ZERO}, {"camera":camera, "velocity":Vector3.ZERO, "weight":1}])
 	ok = manager.set_emitter_motion(id, Vector3(0, 0, -2), Vector3(0, 0, 2)) and ok
 	ok = manager.set_emitter_occlusion(id, 1, manager.stats().sample_position, 1.0) and ok
+	ok = manager.set_emitter_occlusion_filtered(id, 0, manager.stats().sample_position, 0.2, 1200.0) and ok
 	var instance := manager.post_event(step.event_name, scene.object_demo.actor_a, id)
-	await scene.get_tree().create_timer(0.15).timeout
-	var wet := float(manager.bus_meter("ProbeOut").get("peak", 0.0))
+	var wet := await _peak_over_window(scene.get_tree(), manager)
 	ok = instance > 0 and wet > 0.0 and ok
+	var points := [{"direction":Vector3.FORWARD, "left":PackedFloat32Array([1.0, 0.0]), "right":PackedFloat32Array([0.0, 0.5])}]
+	ok = not manager.set_hrir(0, points, 32768) and ok
+	ok = manager.set_hrir(manager.stats().sample_rate, points, 32768) and ok
+	var after_switch := await _peak_over_window(scene.get_tree(), manager)
+	ok = after_switch > 0.0 and ok
 	ok = manager.set_bus_effect_bypass("Room", 0, true, 5.0) and ok
 	ok = manager.clear_rtpc("Depth") and ok
 	await scene.get_tree().create_timer(0.1).timeout
@@ -363,5 +374,23 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	ok = manager.unbind_bus_rtpc("Depth", q) and ok
 	ok = manager.replace_bus_sends(routes) and ok
 	ok = manager.set_reverb_zones("Room", []) and ok
-	print("[SMOKE] spatial return peak=", wet, " cleared=", cleared)
+	ok = manager.set_bus_latency_compensation("ProbeGroup", 0) and ok
+	ok = manager.set_resampling_quality(1) and ok
+	ok = manager.set_binaural(false, 0) and ok
+	await scene.get_tree().create_timer(0.15).timeout
+	ok = manager.instance_status(instance).get("state") == "Finished" and ok
+	ok = manager.stats().resident_effect_bytes == 0 and ok
+	print("[SMOKE] spatial return peak=", wet, " HRIR=", after_switch, " cleared=", cleared)
 	return ok
+
+# Footsteps have a quiet tail. Check a window of fresh audio blocks rather
+# than sampling one arbitrary block at the end of the loop.
+func _peak_over_window(tree: SceneTree, manager: KokoroAudioManager) -> float:
+	var first := int(manager.stats().block_number)
+	var until := tree.create_timer(0.25)
+	var peak := 0.0
+	while until.time_left > 0.0:
+		await tree.process_frame
+		if int(manager.stats().block_number) >= first + 3:
+			peak = maxf(peak, float(manager.bus_meter("ProbeOut").get("peak", 0.0)))
+	return peak

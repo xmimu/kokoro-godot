@@ -18,6 +18,7 @@ extends Node3D
 ##   G      - play 3 overlapping SFX.Garden loops to show max-within-radius
 ##   T      - schedule two footsteps, then export the trace to user://
 ##   U      - toggle underwater SFX filtering and reverb send
+##   H      - toggle the synthetic headphone model
 
 const AudioSetup := preload("res://scripts/kokoro_audio_setup.gd")
 const ObjectDemo := preload("res://scripts/object_demo.gd")
@@ -41,6 +42,7 @@ var music_muted := false
 var music_virtual := false
 var tracing := false
 var underwater := false
+var headphones := false
 
 func _ready() -> void:
 	manager = get_node("/root/AudioManager")
@@ -151,6 +153,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			manager.play_event_at("SFX.Garden", Vector3(1.5, 0.0, -2.5))
 		KEY_T:
 			_trace_steps()
+		KEY_H:
+			if manager.set_binaural(not headphones, 32768):
+				headphones = not headphones
+				print("[SPATIAL] binaural=", headphones)
 		KEY_U:
 			underwater = not underwater
 			if underwater:

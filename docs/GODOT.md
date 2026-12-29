@@ -191,7 +191,8 @@ for row in issues:
 | `min_distance` | `float` | `1.0` | 衰减起始距离 |
 | `max_distance` | `float` | `100.0` | 最大距离（超过后静音） |
 | `rolloff` | `float` | `1.0` | Inverse/Exponential 的衰减系数 |
-| `attenuation_model` | `int` | `0` | `0=InverseDistance`，`1=Linear`，`2=Exponential`，`3=None` |
+| `attenuation_model` | `int` | `0` | `0=InverseDistance`，`1=Linear`，`2=Exponential`，`3=None`，`4=Curve` |
+| `attenuation_curve` | `PackedVector2Array` | 空 | 模型 4 的归一化距离、增益对。最多 6 个内部节点，距离严格递增且在 (0,1)，增益 0..1。隐含两端 (0,1) 和 (1,0) |
 | `fade_in_ms` | `float` | `0.0` | 淡入时间 |
 | `fade_out_ms` | `float` | `5.0` | 停止时的默认淡出时间 |
 | `volume_randomization` | `float` | `0.0` | 音量随机化 `[0,1]`，因子 ∈ `[1-r, 1+r]` |
@@ -424,8 +425,12 @@ func _on_shoot() -> void:
 | `8` | 循环 Actor A 的 importance bias（`+40` / `0` / `-40`） |
 | `X` | 销毁/重建 Actor A 的 Audio Object；销毁会停止其所有实例并隐藏可视化标记 |
 | `T` | 两个角色都存在时，清空旧通知，预约同帧脚步。B 在选片时临时使用 `Surface=Sand`，随后恢复 Wood。HUD 显示 B 的拒绝原因，控制台打印导出行数和文件路径 |
+| `U` | 切换 `Depth`，同时驱动 SFX 低通和 Reverb Send。按 `Space` 或 `F` 试听 |
+| `H` | 切换内置参数双耳模型，按 `F` 试听移动声源；非空间背景音乐保持原声道 |
 
 ### 自动化冒烟测试
+
+0.5 / 0.6 联动测试在独立的总线组上启用延迟补偿和 High 变速，静音干声，检查双视角、运动、低通遮挡、曲线校验、区域返回和 `Depth` 自动化。双耳模式从内置模型切换到自制合成 HRIR 后，返回路径应持续出声；清除 RTPC 后探测 Bus 峰值归零。停止后还检查实例终态及双耳池回收。
 
 0.4.x 还检查坏 Bank 的 Clip 原始索引、空槽、并发警告、预检不创建 Bus、流式循环范围，以及 Seek 的 `StreamWaiting` / `StreamReady`、强制虚拟化和恢复原因。双角色预约用例断言 A 的 `Started` 帧等于目标帧、B 收到 `Rejected(Conditions)` 且没有素材 ID。随后静音 SFX，向 `user://` 导出并读回 `RouteMuted`，测试结束删除该临时文件。五类原因的独立 PCM 对比在核心仓库 `footstep_trace` 示例中执行。
 
@@ -575,6 +580,58 @@ if actor > 0:
 - `set_user_volume("Music", 0.4)` 设置玩家偏好。`var layer := AudioManager.push_mix_state("Music", -6.0, 80.0)` 在 80ms 内压低音乐，`set_mix_weight(layer, 0.5, 50.0)` 调整权重，`pop_mix_state(layer, 120.0)` 移除此层。返回 0 表示创建失败。快照不覆盖这两类设置。
 - `set_attenuation_position(player.global_position)` 使用玩家位置计算距离，摄像机仍控制方向。`follow_listener_for_attenuation()` 恢复默认。
 - `bus_meter("Master")` 返回最近内部块的 `peak` / `rms`，未知 Bus 返回空字典。`stats()` 补充 `block_number`、`scheduled_voices`、`late_plays`、`stream_sessions` 和 `stream_buffer_bytes`。Manager 每帧自动维护回收队列。
+
+### 动态混音与空间音频
+
+这些接口在游戏线程调用，控制方法返回 `bool` 表示提交成功。请检查返回值。使用普通 `Array` 传递字典列表；列表在提交前整批解析。新方法中的 Bus 名必须已经存在，空字符串表示 Master。
+
+```gdscript
+AudioManager.create_bus("MusicGroup", "Master")
+AudioManager.create_bus("Score", "MusicGroup")
+AudioManager.create_bus("Hall", "MusicGroup")
+AudioManager.add_lowpass_effect("Score", 16000.0, 0.7)
+AudioManager.set_bus_send("Score", "Hall", 0.0)
+AudioManager.set_bus_latency_compensation("MusicGroup", 1024)
+var cutoff := {"kind":"frequency", "bus":"Score", "index":0}
+var send := {"kind":"send", "bus":"Score", "target":"Hall"}
+AudioManager.bind_bus_rtpc("Water", cutoff, Vector2(0,1), Vector2(16000,800), 0)
+AudioManager.bind_bus_rtpc("Water", send, Vector2(0,1), Vector2(0,0.6), 0)
+AudioManager.set_rtpc("Water", 1.0)
+```
+
+- `create_bus(name, parent)` 指定父级。先建组再注册路由到该组的事件，已有 Bus 不能改父级。滤波目标的 `index` 是该 Bus 效果的零基插入顺序；`kind` 还支持 `q`。`bind_bus_rtpc` 最后一个参数是有符号 16 位优先级，同级最近绑定优先。`clear_rtpc("Water")` 清除全局值并保留绑定；`unbind_bus_rtpc("Water", cutoff)` 解除指定映射。对象和实例覆盖只影响 Voice。
+- `replace_bus_sends([{"source":"Score", "target":"Hall", "gain":0.5}])` 替换**整个引擎**的普通 Send 图；`[]` 清空。`set_bus_effect_bypass("Score", 0, true, 5.0)` 用 5 ms 淡到干声，旁路时效果仍运行。
+- `set_bus_latency_compensation(bus, max_frames)` 默认关闭，1–65536 指定组内最大处理延迟，传 0 撤销。只对齐 Bus 效果声明的固定处理延迟，保留回声、混响预延迟和耳间时差。内置效果当前声明为 0。延迟线每份计划最多 8 MiB，每引擎累计最多 32 MiB；超预算保留原图。变更长度时新延迟线从静音开始。
+- `set_resampling_quality(quality)` 选择实时变速：0 线性、1 均衡（默认）、2 高质量。作用于新旧 PCM 和流式声音，保留游标。首次选择高质量时在控制线程建立约 1.94 MiB 系数表，建议在加载时配置。
+
+```gdscript
+# 使用自定义分屏时先停用自动同步单视角的监听节点。
+camera_listener.set_active(false)
+AudioManager.set_listeners([
+    {"camera": camera_a.global_transform, "anchor": player_a.global_position, "weight": 1.0},
+    {"camera": camera_b.global_transform, "velocity": Vector3.ZERO, "weight": 0.5}
+])
+var id := emitter.get_emitter_id()
+emitter.velocity = Vector3(0, 0, 2)
+var frame := int(AudioManager.stats().sample_position) # 发起检测时记录
+AudioManager.set_emitter_occlusion_filtered(id, 0, frame, 0.3, 1200.0)
+AudioManager.set_reverb_zones("Hall", [
+    {"center":Vector3.ZERO, "inner_radius":3, "outer_radius":5, "send":0.5}
+])
+AudioManager.set_binaural(true, 32768)
+```
+
+- `set_listeners` 取 1–4 个 `camera: Transform3D`，`anchor: Vector3` 默认跟随相机，`velocity: Vector3` 默认零，`weight` 默认 1。按功率混成一份立体声输出。恢复自动监听前可调用 `follow_listener_for_attenuation()` 清除槽 0 的独立参考点。手动创建的 Emitter 用 `set_emitter_motion(id, position, velocity)`；节点每帧发送 `velocity`（米/秒）。瞬移时设零，单独提交位置也清零速度。
+- 遮挡以测量帧排序。`set_emitter_occlusion(id, slot, frame, amount)` 只设 0..1 遮挡量并清除低通；`set_emitter_occlusion_filtered` 另传 20 Hz 到半采样率的截止频率。宿主负责射线检测和清除旧结果。最多八个球形区域共享一个非 Master 返回 Bus，传空数组淡出。区域发送在 Voice 效果后、干声 Bus 前分出，需要宿主在返回 Bus 添加纯湿效果。
+- `set_binaural(true, 32768)` 为定位声音启用内置参数模型；`set_binaural(false, 0)` 关闭任一双耳模式。定位声音先混成单声道，反相立体声可能抵消。外部 HRIR 使用 `set_hrir(sample_rate, points, tap_budget)`，例如下列**合成测试脉冲**。宿主负责授权、文件解析与采样率转换。
+
+```gdscript
+var points := [{"direction": Vector3.FORWARD,
+    "left": PackedFloat32Array([1.0, 0.0]), "right": PackedFloat32Array([0.0, 0.5])}]
+AudioManager.set_hrir(AudioManager.stats().sample_rate, points, 32768)
+```
+
+方向为监听局部坐标（+X 右、+Y 上、−Z 前）。1–2048 个不同方向，每耳 1–256 个抽头，左右等长，系数绝对值之和每耳最多 16。预算按真实槽上限 × 最长响应计，替换期间保留旧核上限。新旧卷积池暂时共用 Voice 效果内存预算，关闭后暂停中的声音可能推迟回收。`stats().resident_effect_bytes` 可观察变化。
 
 ### 播放诊断和导出
 
