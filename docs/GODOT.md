@@ -10,22 +10,26 @@ Kokoro 将 Godot 作为第一个官方宿主，但核心运行时完全独立。
 - **Rust 1.94+**（当前用 1.98 验证）
 - 平台：macOS / Linux / Windows（Rust 侧生成 cdylib/so/dll）
 
-> 已在 **Godot 4.7.2**（macOS）实测：`--import` 加载扩展成功，`--headless`（Dummy 音频）与 `--audio-driver CoreAudio`（192000 Hz）下的 `--smoke-test` 均为 `[SMOKE] RESULT: PASS`。详见第 6 节。
+> 历史验证：**Godot 4.7.2**（macOS）实测 `--import` 加载扩展成功，Dummy 和 CoreAudio（192000 Hz）下的 `--smoke-test` 均为 `[SMOKE] RESULT: PASS`。详见第 6 节。
 
-> 稳定性修订后补测：**Windows x86_64 / Godot 4.8.stable.official.6b1d9928d / Rust 1.96**。编辑器扩展加载检查通过；Dummy 与 WASAPI 两种驱动下的 Demo 冒烟测试均 PASS、退出码 0。两次运行均为 44100 Hz，`dropped_commands`、`dropped_notifications`、`stream_underruns` 均为 0，未出现退出泄漏警告。
+> 2026-12-29，核心 `7e55d82`，**Windows x86_64 / Godot 4.8.stable.official.6b1d9928d / Rust 1.96.0 Release**。仓库 Demo 和本地插件包解压后的干净工程均通过导入，Dummy 与 WASAPI 各两次 PASS、退出码 0。四次均为 44100 Hz，`dropped_commands`、`dropped_notifications`、`stream_underruns` 均为 0，未出现退出泄漏警告。WASAPI 实际启用 `IAudioClient3`，双声道、441 帧周期。故意让 Dummy 期望 WASAPI 时，测试按预期报错并退出 1。
 
 Windows PowerShell 复现命令（仓库根目录；本机 Godot 位于 `D:/Godot/`）：
 
 ```powershell
-./tools/build.ps1
+./tools/build.ps1 -Release
 $godot = 'D:/Godot/Godot_v4.8-stable_win64_console.exe'
 & $godot --headless --path demo --import
 if ($LASTEXITCODE -ne 0) { throw "Godot import failed: $LASTEXITCODE" }
-& $godot --headless --path demo --max-fps 60 --quit-after 600 -- --smoke-test
-& $godot --display-driver headless --audio-driver WASAPI --path demo --max-fps 60 --quit-after 600 -- --smoke-test
+foreach ($driver in 'Dummy', 'WASAPI') {
+    $log = & $godot --display-driver headless --audio-driver $driver --verbose --path demo --max-fps 60 --quit-after 600 -- --smoke-test "--expect-audio-driver=$driver" 2>&1
+    $exitCode = $LASTEXITCODE
+    $log
+    if ($exitCode -ne 0 -or !($log -match '\[SMOKE\] RESULT: PASS')) { throw "Godot $driver failed: $exitCode" }
+}
 ```
 
-验收同时检查日志中存在 `[SMOKE] RESULT: PASS` 和退出码 0；`--quit-after` 仅用于限制异常运行时长。
+验收同时检查日志中存在 `[SMOKE] RESULT: PASS` 和退出码 0；`--quit-after` 仅用于限制异常运行时长。可选参数 `--expect-audio-driver=` 与 `AudioServer.get_driver_name()` 比对，避免驱动回退造成误判。仅在 `--smoke-test` 模式下将 Godot 输出总线设为 −60 dB，Kokoro 的 Master 电平在该衰减之前读取。正常 Demo 和系统音量不受影响。
 
 ---
 
@@ -147,7 +151,7 @@ func _ready() -> void:
 - 同名替换保留事件 ID、并发组与已有冷却记录，重新开始选片序列。存量 Voice 继续使用旧定义和旧素材。重复事件名、损坏 Clip、同键模式冲突或并行数组长度不匹配都会阻止整批提交。每 Clip 的可选数组留空或与 `clips` 对齐；Switch/State 的组和值成对填写，RTPC 属性与参数名对齐。
 - Emitter 节点退出时释放 ID；队列满时 Manager 在后续帧重试。Bus 创建失败会终止当前操作，不会回退修改 Master。
 
-> 提示：GDExtension 自定义 Resource 在编辑器中可能没有自定义 Inspector 和类型下拉；若无法直接创建，可先用 GDScript `AudioEvent.new()` 创建并通过 `ResourceSaver.save()` 保存，或等待[路线图](ROADMAP.md)中的 Editor 插件。
+> 提示：GDExtension 自定义 Resource 在编辑器中可能没有自定义 Inspector 和类型下拉；若无法直接创建，可先用 GDScript `AudioEvent.new()` 创建并通过 `ResourceSaver.save()` 保存，或等待[路线图](https://github.com/xmimu/kokoro/blob/main/docs/ROADMAP.md)中的 Editor 插件。
 
 ### 4.3 `AudioEvent` 属性表
 
@@ -291,7 +295,7 @@ AudioManager.apply_snapshot("Gameplay")
 AudioManager.remove_snapshot("Gameplay")
 ```
 
-Bus 名称未注册时会自动创建（以 Master 为父 Bus）。`set_bus_effect_param` 的效果名与参数名对应 `AudioEffect::name` / `set_param`（见 [docs/API.md](API.md) 的 DSP 表）。
+Bus 名称未注册时会自动创建（以 Master 为父 Bus）。`set_bus_effect_param` 的效果名与参数名对应 `AudioEffect::name` / `set_param`（见[核心 API 文档](https://github.com/xmimu/kokoro/blob/7e55d8229e6109036a9cc03b681cecc22c9a2423/docs/API.md)的 DSP 表）。
 
 #### 3D 空间
 
@@ -422,7 +426,7 @@ Kokoro: engine started at 44100 Hz, 2 ch
 
 说明：
 
-- 当前 Godot 4.7.2 环境实测：Dummy 44100 Hz 与 CoreAudio 192000 Hz 均 PASS；时钟推进、`total_plays`、`dropped_commands=0` 均符合预期。
+- 历史 Godot 4.7.2 环境实测：Dummy 44100 Hz 与 CoreAudio 192000 Hz 均 PASS；时钟推进、`total_plays`、`dropped_commands=0` 均符合预期。
 - 退出前测试会调用 `AudioManager.shutdown()` 并等待 0.1s，避免 Godot 4.7 在全局 Playback 仍活跃时产生 ObjectDB 泄漏警告。
 - 冒烟测试只能验证 PCM/时钟/统计；最终听感与音量平衡请人工试听确认。
 

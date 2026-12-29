@@ -67,9 +67,13 @@ func _ready() -> void:
 	demo_hud = DemoHud.new()
 	demo_hud.build(self)
 
+	var smoke_test := "--smoke-test" in OS.get_cmdline_user_args()
+	if smoke_test:
+		# Attenuate the test process after Kokoro's meters, before device output.
+		AudioServer.set_bus_volume_db(0, -60.0)
 	music_voice = manager.play_event("Music.Loop")
 
-	if "--smoke-test" in OS.get_cmdline_user_args():
+	if smoke_test:
 		_run_smoke_test(music_event)
 
 func _run_smoke_test(music_event: AudioEvent) -> void:

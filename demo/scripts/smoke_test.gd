@@ -8,6 +8,12 @@ func run(
 	music_voice: int
 ) -> bool:
 	var tree := scene.get_tree()
+	var driver := AudioServer.get_driver_name()
+	print("[SMOKE] audio_driver=", driver, " mix_rate=", AudioServer.get_mix_rate())
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--expect-audio-driver=") and driver != arg.trim_prefix("--expect-audio-driver="):
+			print("[SMOKE] FAIL: unexpected audio driver: ", driver, " (", arg, ")")
+			return false
 	print("[SMOKE] AudioManager children: ", manager.get_child_count())
 	manager.set_rtpc("MusicEnergy", 0.75)
 	manager.set_switch("Surface", "Metal")
@@ -101,10 +107,6 @@ func run(
 	if replacement <= 0 or int(after_reload.get("stolen_voices", 0)) != 1 or int(after_reload.get("active_voices", 0)) != 1:
 		print("[SMOKE] FAIL: updated concurrency policy did not replace the loop")
 		ok = false
-	for counter in ["dropped_commands", "dropped_notifications", "stream_underruns"]:
-		if int(after_reload.get(counter, -1)) != 0:
-			print("[SMOKE] FAIL: ", counter, " was nonzero or missing")
-			ok = false
 	if int(stats_music.get("active_voices", 0)) < 1:
 		print("[SMOKE] FAIL: music voice not active")
 		ok = false
@@ -186,4 +188,10 @@ func run(
 		ok = false
 	if manager.bus_meter("Master").get("rms", 0.0) <= 0.0:
 		ok = false
+	var final_stats := manager.stats()
+	print("[SMOKE] before shutdown: ", final_stats)
+	for counter in ["dropped_commands", "dropped_notifications", "stream_underruns"]:
+		if int(final_stats.get(counter, -1)) != 0:
+			print("[SMOKE] FAIL: ", counter, " was nonzero or missing")
+			ok = false
 	return ok

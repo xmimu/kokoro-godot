@@ -4,11 +4,11 @@
 
 | 本仓库版本 | 核心 `kokoro` 版本 | Godot |
 | --- | --- | --- |
-| `0.3.x` | `v0.3.0`（`kokoro` 门面 crate，`default-features = false`） | 4.5+（`godot` crate `api-4-5`，4.7.2 实测） |
-| 当前 `main`（0.4 适配，未发布） | 核心 commit `42a4c4ee713834e21b2a04de8d8f7b74b81f7712`（Voice management 配置/诊断/控制 APIs） | 4.5+；需在真实 Godot 4.8 环境复跑 Dummy/WASAPI/CoreAudio smoke |
+| 拆分时的 0.3 基线 | `v0.3.0`（`kokoro` 门面 crate，`default-features = false`） | 4.5+（`godot` crate `api-4-5`，4.7.2 实测） |
+| 0.4 核心集成候选（适配器未单独发版） | 核心 commit `7e55d8229e6109036a9cc03b681cecc22c9a2423` | 2026-12-29，Windows x64 Godot 4.8 导入、Dummy 和 WASAPI 均通过，见[集成指南](GODOT.md) |
 
-- 本仓库版本与核心 `kokoro` tag 独立维护；每次升级核心 tag 都要更新 `Cargo.toml`、`Cargo.lock` 与本表。
-- GDExtension 动态库兼容性取决于 Godot 版本与平台/架构；目前验证平台为 macOS（Godot 4.7.2）、Windows x86_64（Godot 4.8 历史验证）。
+- 适配器包版本仍为 `0.3.0`，与核心发布独立。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 9 个核心依赖均指向同一提交。
+- Windows 本地 Release DLL 的 SHA-256 为 `960abe2535630f5a8d8ff9ad25725755ceeead057e7bc36c45b9209e84665a41`。构建目录、插件目录、Demo 和本地插件 ZIP 解包后的 DLL 一致。另在不含导入缓存的 Demo 副本写入扩展清单，解包插件后重新导入并通过两种驱动的冒烟测试。macOS CoreAudio 为历史结果，未对本次候选复测。
 
 ## 发布前检查
 
@@ -45,7 +45,4 @@ addons/kokoro/
 
 ## 当前自动化状态
 
-- 本仓库尚未接入 `.github/workflows/` 自动 CI / Release 工作流；上述检查目前需手动执行。后续接入 CI 时建议覆盖：
-  - Rust：fmt、clippy、build、Cargo.lock 检查；
-  - Godot：Linux/Windows/macOS 上的 `--import` 与 Dummy 冒烟测试；
-  - 发布：按平台构建动态库并组装 `addons/kokoro/` 发布包。
+- [CI](../.github/workflows/ci.yml) 在 Linux、macOS、Windows 使用锁定依赖构建插件，Linux 另跑 Godot 4.5.1 的导入和 Dummy 冒烟测试。Windows WASAPI、macOS CoreAudio、跨平台制品组装和发布仍需单独执行。

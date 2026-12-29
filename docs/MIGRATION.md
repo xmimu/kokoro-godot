@@ -16,17 +16,17 @@ Kokoro 的 Godot 4 GDExtension 适配层已从核心仓库拆分到本仓库（`
 
 ## 依赖变化
 
-本仓库不再使用核心仓库的 workspace 路径依赖，而是固定到核心的版本化 tag：
+本仓库通过 Git 固定到已经验证的核心提交：
 
 ```toml
 [dependencies]
 godot = { version = "0.5", features = ["api-4-5"] }
-kokoro = { git = "https://github.com/xmimu/kokoro.git", tag = "v0.3.0", default-features = false }
+kokoro = { git = "https://github.com/xmimu/kokoro.git", rev = "7e55d8229e6109036a9cc03b681cecc22c9a2423", default-features = false }
 ```
 
 - 只依赖门面 crate `kokoro`，通过 `kokoro::engine`、`kokoro::dsp`、`kokoro::spatial`、`kokoro::types` 等公开模块访问核心 API。
 - `default-features = false` 关闭默认的 `cpal` 特性；GDExtension 由 Godot 的 `AudioServer` 驱动渲染，不需要 CPAL 后端。
-- 升级核心版本时同步修改 tag，并在 `docs/RELEASING.md` 中维护兼容矩阵。
+- 升级时同步修改 `rev`、`Cargo.lock` 和 [兼容矩阵](RELEASING.md)，重新构建插件。
 
 ## 插件安装变化
 
@@ -37,7 +37,7 @@ kokoro = { git = "https://github.com/xmimu/kokoro.git", tag = "v0.3.0", default-
   2. 将动态库放入 `addons/kokoro/bin/`；
   3. 同步插件到 `demo/addons/kokoro/`（该生成目录不提交）；
   4. 确保 `demo/.godot/extension_list.cfg` 包含 `res://addons/kokoro/kokoro.gdextension`。
-- `demo/project.godot` 的 Autoload 路径仍为 `*res://addons/kokoro/audio_manager.gd`。
+- `demo/project.godot` 使用 `*res://demo_audio_manager.gd` 启用演示用 Voice 管理配置。独立项目可使用插件的 `res://addons/kokoro/audio_manager.gd`。
 
 ## 保持不变
 
