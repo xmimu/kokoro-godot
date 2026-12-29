@@ -16,6 +16,7 @@ extends Node3D
 ##   X      - destroy/recreate Actor A audio object
 ##   V      - toggle forced virtualization of the music loop
 ##   G      - play 3 overlapping SFX.Garden loops to show max-within-radius
+##   T      - schedule two footsteps, then export the trace to user://
 
 const AudioSetup := preload("res://scripts/kokoro_audio_setup.gd")
 const ObjectDemo := preload("res://scripts/object_demo.gd")
@@ -36,6 +37,7 @@ var hud_timer := 0.0
 var music_voice := 0
 var music_muted := false
 var music_virtual := false
+var tracing := false
 
 func _ready() -> void:
 	manager = get_node("/root/AudioManager")
@@ -144,3 +146,24 @@ func _unhandled_input(event: InputEvent) -> void:
 			manager.play_event_at("SFX.Garden", Vector3(0.0, 0.0, -2.0))
 			manager.play_event_at("SFX.Garden", Vector3(1.0, 0.0, -2.0))
 			manager.play_event_at("SFX.Garden", Vector3(1.5, 0.0, -2.5))
+		KEY_T:
+			_trace_steps()
+
+func _trace_steps() -> void:
+	if tracing or not object_demo.has_actor_a() or "--smoke-test" in OS.get_cmdline_user_args():
+		return
+	tracing = true
+	manager.set_playback_diagnostics(true)
+	# Clear earlier demo notifications before starting the capture.
+	while not manager.poll_voice_event().is_empty():
+		pass
+	var pair := object_demo.schedule_missing_step()
+	await get_tree().create_timer(0.4).timeout
+	manager.set_playback_diagnostics(false)
+	tracing = false
+	if pair.is_empty():
+		push_warning("Could not schedule the two footsteps")
+		return
+	var path := "user://steps-%d-%d.jsonl" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var count := manager.export_voice_trace(path)
+	print("[TRACE] ", pair, " B=", manager.instance_status(pair.b), " rows=", count, " path=", ProjectSettings.globalize_path(path))

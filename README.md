@@ -20,6 +20,14 @@
 
 然后用 Godot 4.5+ 打开 `demo/project.godot`。
 
+当前工作树依赖核心 `cefaeec`，远端可获取该提交后才能直接从新环境构建。本地联调见 [迁移说明](docs/MIGRATION.md#依赖变化)。
+
+## 内容预检与播放追踪
+
+- `AudioManager.validate_bank(bank)` 一次返回多条带资源、事件、Clip 索引和修复建议的诊断，保留当前注册内容。
+- Demo 按 **T** 预约两个角色同帧踩地。B 临时使用没有匹配素材的 `Sand`，HUD 显示 `Rejected (Conditions)`。控制台打印 `user://steps-*.jsonl` 的实际路径。按 `2` 可确认 B 已恢复原地面材质。
+- `set_playback_diagnostics(true)` 打开流和路由通知。`poll_voice_event()` 与 `export_voice_trace()` 消费同一队列。[接口和限制](docs/GODOT.md#播放诊断和导出)。
+
 ## 冒烟测试
 
 ```bash

@@ -164,5 +164,5 @@ pub struct AudioBank {
     /// Events contained in this bank.
     #[export]
     #[init(val = Array::new())]
-    pub events: Array<Gd<AudioEvent>>,
+    pub events: Array<Option<Gd<AudioEvent>>>,
 }

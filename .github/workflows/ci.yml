@@ -28,6 +28,8 @@ jobs:
             export GIT_CONFIG_COUNT=1
           fi
           cargo fetch --locked
+      - name: Test adapter and trace export
+        run: cargo test --release --locked
       - name: Build and stage addon (Unix)
         if: runner.os != 'Windows'
         run: bash tools/build.sh

@@ -21,12 +21,25 @@ Kokoro 的 Godot 4 GDExtension 适配层已从核心仓库拆分到本仓库（`
 ```toml
 [dependencies]
 godot = { version = "0.5", features = ["api-4-5"] }
-kokoro = { git = "https://github.com/xmimu/kokoro.git", rev = "7e55d8229e6109036a9cc03b681cecc22c9a2423", default-features = false }
+kokoro = { git = "https://github.com/xmimu/kokoro.git", rev = "cefaeecea4abec353be42c0be32ac0d1f1ae6751", default-features = false }
 ```
 
 - 只依赖门面 crate `kokoro`，通过 `kokoro::engine`、`kokoro::dsp`、`kokoro::spatial`、`kokoro::types` 等公开模块访问核心 API。
 - `default-features = false` 关闭默认的 `cpal` 特性；GDExtension 由 Godot 的 `AudioServer` 驱动渲染，不需要 CPAL 后端。
 - 升级时同步修改 `rev`、`Cargo.lock` 和 [兼容矩阵](RELEASING.md)，重新构建插件。
+- 本次联调使用本机核心提交 `cefaeec`。远端尚无该提交时，可在包含该提交的核心仓库旁运行以下命令，使用本地 Git 对象填充 Cargo 缓存。配置只在子进程中生效，不修改 Git 全局配置。远程 CI 需要先能获取核心提交。
+
+```powershell
+pwsh -NoProfile -Command {
+    $env:GIT_CONFIG_COUNT = '1'
+    $env:GIT_CONFIG_KEY_0 = 'url.' + ([uri](Resolve-Path ../kokoro).Path).AbsoluteUri + '.insteadOf'
+    $env:GIT_CONFIG_VALUE_0 = 'https://github.com/xmimu/kokoro.git'
+    cargo check --release --locked
+    exit $LASTEXITCODE
+}
+```
+
+- GDScript 仍使用 `Array[AudioEvent]` 与 `Array[AudioBank]`。直接使用适配器 Rust 类型的调用方须将资源元素包装为 `Some(resource)`；空槽通过 `Option<Gd<_>>` 传递，预检会返回索引。
 
 ## 插件安装变化
 

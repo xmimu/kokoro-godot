@@ -7,14 +7,16 @@ Kokoro 将 Godot 作为第一个官方宿主，但核心运行时完全独立。
 ## 1. 环境要求
 
 - **Godot 4.5 或更高**（扩展按 `api-4-5` 生成，`.gdextension` 中 `compatibility_minimum = 4.5`）
-- **Rust 1.94+**（当前用 1.98 验证）
+- **Rust 1.94+**（Windows 使用 1.96.0 构建，1.94.1 全目标检查）
 - 平台：macOS / Linux / Windows（Rust 侧生成 cdylib/so/dll）
 
 > 历史验证：**Godot 4.7.2**（macOS）实测 `--import` 加载扩展成功，Dummy 和 CoreAudio（192000 Hz）下的 `--smoke-test` 均为 `[SMOKE] RESULT: PASS`。详见第 6 节。
 
 > 2026-12-29，核心 `7e55d82`，**Windows x86_64 / Godot 4.8.stable.official.6b1d9928d / Rust 1.96.0 Release**。仓库 Demo 和本地插件包解压后的干净工程均通过导入，Dummy 与 WASAPI 各两次 PASS、退出码 0。四次均为 44100 Hz，`dropped_commands`、`dropped_notifications`、`stream_underruns` 均为 0，未出现退出泄漏警告。WASAPI 实际启用 `IAudioClient3`，双声道、441 帧周期。故意让 Dummy 期望 WASAPI 时，测试按预期报错并退出 1。
 
-Windows PowerShell 复现命令（仓库根目录；本机 Godot 位于 `D:/Godot/`）：
+> 2026-12-29，核心 `cefaeec`（本地联调），Windows x64 / Godot 4.8 / Rust 1.96.0 Release。仓库 Demo 和预写扩展清单的无缓存副本各通过导入、Dummy 和 WASAPI，四次冒烟均为 44100 Hz，丢命令、丢通知和流欠载均为 0。实测 WASAPI 使用 IAudioClient3、441 帧周期。另在 Dummy 下模拟 T 键，读回四条 JSONL，A 在目标帧 17580 起播，B 在帧 12288 已因 `Conditions` 被拒绝，仍保留目标帧 17580。
+
+Windows PowerShell 复现命令（仓库根目录；本机 Godot 位于 `D:/Godot/`；核心仍仅在本地时先按[迁移说明](MIGRATION.md#依赖变化)准备依赖）：
 
 ```powershell
 ./tools/build.ps1 -Release
@@ -56,6 +58,8 @@ Windows PowerShell 使用 `./tools/build.ps1`（默认 Debug，指定 `-Release`
 | Windows | `kokoro_godot.dll` |
 
 **首次无界面导入**：Godot 4.8 在 Windows 上首次扫描 Demo 时才发现 GDExtension，立即退出的 `--import` 可能返回 1。上述脚本在 `demo/.godot/extension_list.cfg` 缺失、为空或不包含 `res://addons/kokoro/kokoro.gdextension` 时写入该路径，让扩展随引擎启动加载。清理 `.godot/` 后请重新运行构建脚本，再执行导入。该清单由 Godot 管理，无需提交到版本库。
+
+本轮额外测试中，未预写清单的干净副本首次 `--import` 返回 `0xC0000005`，自动生成清单后再次导入成功。另一份全新副本按脚本预写清单后首次导入即成功。未确定该异常的底层原因。
 
 ### 方式 B：手动构建
 
@@ -152,6 +156,21 @@ func _ready() -> void:
 - Emitter 节点退出时释放 ID；队列满时 Manager 在后续帧重试。Bus 创建失败会终止当前操作，不会回退修改 Master。
 
 > 提示：GDExtension 自定义 Resource 在编辑器中可能没有自定义 Inspector 和类型下拉；若无法直接创建，可先用 GDScript `AudioEvent.new()` 创建并通过 `ResourceSaver.save()` 保存，或等待[路线图](https://github.com/xmimu/kokoro/blob/main/docs/ROADMAP.md)中的 Editor 插件。
+
+#### Bank 预检
+
+```gdscript
+var bank := AudioBank.new()
+bank.events.append(step_event)  # 已构造的 AudioEvent
+var issues := AudioManager.validate_bank(bank)
+for row in issues:
+    print(row.severity, " ", row.get("event", ""), " clip=", row.get("clip", -1),
+        " ", row.field, ": ", row.reason, " — ", row.suggestion)
+```
+
+`validate_bank(bank)` 在 Manager 就绪后同步执行，返回 `Array[Dictionary]`，空数组表示未发现问题。每条有 `severity`、`field`、`reason`、`suggestion`，适用时包含 `event_index`、`event`、`resource`（动态资源可为空）、`clip`、`asset`。索引从 0 开始，前一片读取失败仍保留后一片的原始位置。并发上限收紧为 `warning`；其他错误为 `error`。空资源槽、缺文件、并行数组错位、非法模式、同名事件和核心定义错误可在一次调用中定位。
+
+预检按重载方式读取传入 Bank 的文件，以当前引擎采样率检查 `[start,end)`，支持流式循环。预检不创建 Bus、不发布事件或素材；新 Bus 只按不同名称核对容量。`reload_events()` 仍会重新读取导出的全部资源并检查最终批次，可能遇到其他 Bank 的冲突。流式素材只探测元数据，完整解码和预计流负载请在核心仓库运行 `audio_check --batch`。大批量预检建议安排在加载界面。
 
 ### 4.3 `AudioEvent` 属性表
 
@@ -404,8 +423,11 @@ func _on_shoot() -> void:
 | `7` | 清除 Actor A 的对象 Switch/RTPC 覆盖与实例覆盖，回退到全局 `Surface=Metal`、`Speed=0.2` |
 | `8` | 循环 Actor A 的 importance bias（`+40` / `0` / `-40`） |
 | `X` | 销毁/重建 Actor A 的 Audio Object；销毁会停止其所有实例并隐藏可视化标记 |
+| `T` | 两个角色都存在时，清空旧通知，预约同帧脚步。B 在选片时临时使用 `Surface=Sand`，随后恢复 Wood。HUD 显示 B 的拒绝原因，控制台打印导出行数和文件路径 |
 
 ### 自动化冒烟测试
+
+0.4.x 还检查坏 Bank 的 Clip 原始索引、空槽、并发警告、预检不创建 Bus、流式循环范围，以及 Seek 的 `StreamWaiting` / `StreamReady`、强制虚拟化和恢复原因。双角色预约用例断言 A 的 `Started` 帧等于目标帧、B 收到 `Rejected(Conditions)` 且没有素材 ID。随后静音 SFX，向 `user://` 导出并读回 `RouteMuted`，测试结束删除该临时文件。五类原因的独立 PCM 对比在核心仓库 `footstep_trace` 示例中执行。
 
 Demo 内置 `--smoke-test` 模式，会检查引擎启动、事件注册、音频时钟推进、事件播放与统计。测试还会在 `Music.Loop` 播放期间两次重载定义：第一次应收到 `Concurrency` 拒绝通知，第二次改用 `StealOldest` 后应抢占一次且最终只保留一个 Voice。对象用例会验证两个对象各自设置 Switch/RTPC/importance、`post_event` 实例通知与 `instance_status`、实例参数覆盖与清除、清除对象覆盖后回退到全局参数、同对象重复循环实例按并发被拒绝、`stop_instance` 使实例进入 `Finished`，以及 `destroy_audio_object` 终止该对象的所有实例；同时检查 mix state 压混/恢复与 Master 电平。命令丢失、通知溢出和流式欠载均要求为零。
 
@@ -553,3 +575,23 @@ if actor > 0:
 - `set_user_volume("Music", 0.4)` 设置玩家偏好。`var layer := AudioManager.push_mix_state("Music", -6.0, 80.0)` 在 80ms 内压低音乐，`set_mix_weight(layer, 0.5, 50.0)` 调整权重，`pop_mix_state(layer, 120.0)` 移除此层。返回 0 表示创建失败。快照不覆盖这两类设置。
 - `set_attenuation_position(player.global_position)` 使用玩家位置计算距离，摄像机仍控制方向。`follow_listener_for_attenuation()` 恢复默认。
 - `bus_meter("Master")` 返回最近内部块的 `peak` / `rms`，未知 Bus 返回空字典。`stats()` 补充 `block_number`、`scheduled_voices`、`late_plays`、`stream_sessions` 和 `stream_buffer_bytes`。Manager 每帧自动维护回收队列。
+
+### 播放诊断和导出
+
+```gdscript
+AudioManager.set_playback_diagnostics(true)
+var target := int(AudioManager.stats().sample_position) + 4096
+var id := AudioManager.schedule_instance("SFX.Footstep", actor, 0, target, 0, 0)
+await get_tree().create_timer(0.4).timeout
+var path := "user://steps-%d.jsonl" % Time.get_ticks_usec()
+var count := AudioManager.export_voice_trace(path)
+AudioManager.set_playback_diagnostics(false)
+print(id, " ", AudioManager.instance_status(id), " rows=", count, " ", path)
+```
+
+- `schedule_instance(name, object, emitter, at_sample, policy, grid)` 返回实例 ID，失败为 0。`emitter=0` 不绑定，`at_sample` 为非负绝对引擎帧，策略与 `schedule_event_with_policy` 相同。`stats()` 增加 `sample_rate` 与 `pending_commands`。
+- `poll_voice_event()` 保留 `voice`、`instance`、`kind`、`reason`，增加 `sample_position` 和可选的 `object_id`、`event_id`、`bus_id`、`asset_id`、`asset_revision`、`requested_sample`、`transition`。按实例或 Voice 关联，条件未命中可能早于目标帧被拒绝。`Started` 只表示接纳，`Virtualized` / `Realized` 的原因看 `transition`。
+- `set_playback_diagnostics(true)` 于下个内部块启用额外状态变化通知，默认关闭。`StreamWaiting` 表示到期或恢复时仍在等待流，`StreamStarved` 为播放中欠载，`StreamReady` 和 `StreamWaitCancelled` 分别表示就绪和撤回等待。`RouteMuted` / `RouteRestored` 跟踪经父级和 Send 的估算总增益是否为零。路由可达不保证设备实际发声。
+- `export_voice_trace(path)` 在调用线程创建新的 `user://*.jsonl` 文件，父目录须已存在。返回写入行数，失败为 −1。路径无效或文件已存在时不会消费通知；写入途中失败时已取出的记录无法恢复。JSONL 使用核心的 `handle`、`instance_id` 对应字典的 `voice`、`instance`，可选字段缺失时为 `null`。一次最多读取一环容量。轮询与导出共享队列，已轮询的记录不会再导出。消费者停顿时可丢通知，用 `stats().dropped_notifications` 和 `instance_status()` 核对。
+
+**性能抽测**：本机 Release 核心，48 kHz、立体声、256 帧、128 路常驻 PCM 循环、256 逻辑槽。20 轮交替开关，每轮预热 100 块后测 1000 块。关闭和开启各 10000 块，渲染 p50 分别为 36.90 / 37.20 µs，p99 为 73.00 / 69.80 µs。单次稳态抽测未包含通知突发、Godot 字典转换或文件 I/O，尾部差异可能来自调度噪声。

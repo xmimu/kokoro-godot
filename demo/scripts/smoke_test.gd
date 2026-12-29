@@ -15,6 +15,9 @@ func run(
 			print("[SMOKE] FAIL: unexpected audio driver: ", driver, " (", arg, ")")
 			return false
 	print("[SMOKE] AudioManager children: ", manager.get_child_count())
+	if not _check_bank(manager) or not manager.set_playback_diagnostics(true):
+		print("[SMOKE] FAIL: bank diagnostics or diagnostic switch")
+		return false
 	manager.set_rtpc("MusicEnergy", 0.75)
 	manager.set_switch("Surface", "Metal")
 	manager.set_state("Combat", "Idle")
@@ -89,11 +92,28 @@ func run(
 	var duplicate_voice := manager.play_event("Music.Loop")
 	await tree.create_timer(0.15).timeout
 	var rejected := false
+	var host_virtual := false
+	var recovered := false
+	var stream_wait := false
+	var stream_ready := false
 	var voice_event: Dictionary = manager.poll_voice_event()
 	while not voice_event.is_empty():
+		if voice_event.get("voice") == garden_a:
+			if voice_event.kind == "Virtualized" and voice_event.get("transition") == "HostControl":
+				host_virtual = true
+			if voice_event.kind == "Realized" and voice_event.get("transition") == "Recovered":
+				recovered = true
+		if voice_event.get("voice") == music_voice:
+			if voice_event.kind == "StreamWaiting":
+				stream_wait = true
+			if voice_event.kind == "StreamReady":
+				stream_ready = true
 		if voice_event.get("voice") == duplicate_voice and voice_event.get("reason") == "Concurrency":
 			rejected = true
 		voice_event = manager.poll_voice_event()
+	if not (host_virtual and recovered and stream_wait and stream_ready):
+		print("[SMOKE] FAIL: missing transitions ", [host_virtual, recovered, stream_wait, stream_ready])
+		ok = false
 	if not rejected or manager.stats().get("total_plays") != vm_after_radius.get("total_plays"):
 		print("[SMOKE] FAIL: reload bypassed Music.Loop concurrency")
 		ok = false
@@ -186,6 +206,10 @@ func run(
 		ok = false
 	if not manager.destroy_audio_object(actor) or not manager.pop_mix_state(layer, 5.0):
 		ok = false
+	if not await _check_trace(scene, manager):
+		print("[SMOKE] FAIL: footstep trace or JSONL export")
+		ok = false
+	manager.set_playback_diagnostics(false)
 	if manager.bus_meter("Master").get("rms", 0.0) <= 0.0:
 		ok = false
 	var final_stats := manager.stats()
@@ -195,3 +219,85 @@ func run(
 			print("[SMOKE] FAIL: ", counter, " was nonzero or missing")
 			ok = false
 	return ok
+
+func _check_bank(manager: KokoroAudioManager) -> bool:
+	var bank := AudioBank.new()
+	var step := AudioEvent.new()
+	step.event_name = "SFX.Footstep"
+	step.clips = PackedStringArray(["res://audio/missing.wav", "res://audio/footstep.wav"])
+	step.bus = "PreflightOnly"
+	step.max_instances = 1
+	step.clip_loop_end_frames = PackedInt32Array([0, 999999])
+	step.clip_weights = PackedFloat32Array([1.0])
+	bank.events.append(step)
+	bank.events.append(null)
+	var issues := manager.validate_bank(bank)
+	var fields := {}
+	for row in issues:
+		if row.reason.is_empty() or row.suggestion.is_empty():
+			return false
+		fields[row.field] = row
+	print("[SMOKE] bank fields: ", fields.keys())
+	for field in ["events", "clip_weights", "clips", "clip_loop_end_frames", "max_instances"]:
+		if not fields.has(field):
+			return false
+	if fields.events.event_index != 1 or fields.max_instances.severity != "warning":
+		return false
+	var region: Dictionary = fields.clip_loop_end_frames
+	if region.clip != 1 or region.asset != step.clips[1] or region.event != step.event_name:
+		return false
+	if fields.clips.clip != 0 or not manager.bus_meter(step.bus).is_empty():
+		return false
+	var stream := AudioEvent.new()
+	stream.event_name = "Preflight.Stream"
+	stream.clips = PackedStringArray(["res://audio/music_loop.wav"])
+	stream.streaming = true
+	stream.looping = true
+	stream.clip_loop_start_frames = PackedInt32Array([128])
+	stream.clip_loop_end_frames = PackedInt32Array([2048])
+	bank.events.clear()
+	bank.events.append(stream)
+	if not manager.validate_bank(bank).is_empty():
+		return false
+	stream.clip_loop_end_frames = PackedInt32Array([999999])
+	var invalid := manager.validate_bank(bank)
+	return invalid.size() == 1 and invalid[0].field == "clip_loop_end_frames"
+
+func _check_trace(scene: Node, manager: KokoroAudioManager) -> bool:
+	var demo = scene.object_demo
+	var pair: Dictionary = demo.schedule_missing_step()
+	if pair.is_empty():
+		return false
+	await scene.get_tree().create_timer(0.4).timeout
+	var started := false
+	var rejected := false
+	var row := manager.poll_voice_event()
+	while not row.is_empty():
+		if row.get("instance") == pair.a and row.kind == "Started":
+			started = row.object_id == demo.actor_a and row.requested_sample == pair.frame and row.sample_position == pair.frame and row.asset_id > 0 and row.asset_revision == 1 and row.bus_id > 0
+		if row.get("instance") == pair.b and row.kind == "Rejected":
+			rejected = row.object_id == demo.actor_b and row.requested_sample == pair.frame and row.reason == "Conditions" and not row.has("asset_id")
+		row = manager.poll_voice_event()
+	if not started or not rejected or manager.instance_status(pair.b).get("reason") != "Conditions":
+		return false
+	manager.set_bus_mute("SFX", true)
+	var muted := manager.post_event("SFX.Footstep", demo.actor_b, 0)
+	await scene.get_tree().create_timer(0.1).timeout
+	manager.set_bus_mute("SFX", false)
+	if muted <= 0 or manager.export_voice_trace("res://forbidden.jsonl") != -1:
+		return false
+	var path := "user://smoke-%d-%d.jsonl" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var count := manager.export_voice_trace(path)
+	if count < 1:
+		return false
+	var lines := FileAccess.get_file_as_string(path).split("\n", false)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var found := false
+	for line in lines:
+		var record = JSON.parse_string(line)
+		if not record is Dictionary:
+			return false
+		if record.instance_id == muted and record.kind == "RouteMuted":
+			found = record.object_id == demo.actor_b and record.handle > 0 and record.asset_id > 0
+	print("[SMOKE] footsteps: ", pair, " started=", started, " conditions=", rejected, " route_muted=", found, " exported=", count)
+	return found and count == lines.size()

@@ -49,6 +49,22 @@ func post_footstep_a() -> void:
 func post_footstep_b() -> void:
 	_post_footstep(actor_b, actor_b_emitter)
 
+# Both are scheduled for the same absolute frame. Selection captures the
+# object's switch at submission, so restoring B immediately is safe.
+func schedule_missing_step() -> Dictionary:
+	if actor_a <= 0 or actor_b <= 0:
+		return {}
+	var stats := manager.stats()
+	var frame := int(stats.sample_position) + int(stats.sample_rate * 0.12)
+	if not manager.set_object_switch(actor_b, "Surface", "Sand"):
+		return {}
+	var a := manager.schedule_instance("SFX.Footstep", actor_a, actor_a_emitter.get_emitter_id(), frame, 0, 0)
+	var b := manager.schedule_instance("SFX.Footstep", actor_b, actor_b_emitter.get_emitter_id(), frame, 0, 0)
+	if not manager.set_object_switch(actor_b, "Surface", ACTOR_B_SURFACE) or a <= 0 or b <= 0:
+		return {}
+	last_instance = b
+	return {"a": a, "b": b, "frame": frame}
+
 func toggle_actor_a_surface() -> void:
 	if actor_a <= 0:
 		return

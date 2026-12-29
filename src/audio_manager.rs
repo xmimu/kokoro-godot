@@ -1,15 +1,19 @@
-use godot::classes::{AudioServer, AudioStream, AudioStreamPlayer, FileAccess, Node};
+use godot::classes::{
+    AudioServer, AudioStream, AudioStreamPlayer, FileAccess, Node, ProjectSettings,
+};
 use godot::prelude::*;
 use kokoro::dsp::{AudioEffect, Biquad, Chorus, Compressor, Delay, Gain, Limiter, Reverb};
 use kokoro::engine::{
-    AudioObjectId, BankUpdate, ClipDefinition, ConcurrencyMode, ConcurrencySettings, EngineConfig,
-    EngineControl, EngineError, EventDefinition, EventInstanceId, EventParameters, LoadMode,
-    LoopMode, PlayOptions, RealizePolicy, RtpcBinding, RtpcTarget, SelectionMode, SpatialSettings,
-    VoiceGroupBudget, VoiceManagementConfig, VoicePolicy, create_engine,
-    create_engine_with_voice_management,
+    AudioObjectId, BankDiagnostic, BankUpdate, ClipDefinition, ConcurrencyMode,
+    ConcurrencySettings, EngineConfig, EngineControl, EngineError, EventDefinition,
+    EventInstanceId, EventParameters, LatePolicy, LoadMode, LoopMode, PlayOptions, RealizePolicy,
+    RtpcBinding, RtpcTarget, SelectionMode, SpatialSettings, VoiceGroupBudget,
+    VoiceManagementConfig, VoicePolicy, create_engine, create_engine_with_voice_management,
 };
 use kokoro::spatial::{AttenuationModel, SpatialConfig};
 use kokoro::types::{AudioConfig, BusId, EmitterId, VoiceHandle};
+use std::collections::{HashMap, HashSet};
+use std::io::{BufWriter, Write};
 
 use crate::audio_event::{AudioBank, AudioEvent};
 use crate::audio_stream::MiddlewareAudioStream;
@@ -35,11 +39,11 @@ pub struct KokoroAudioManager {
     /// Events registered on startup.
     #[export]
     #[init(val = Array::new())]
-    pub events: Array<Gd<AudioEvent>>,
+    pub events: Array<Option<Gd<AudioEvent>>>,
     /// Banks whose events are registered on startup.
     #[export]
     #[init(val = Array::new())]
-    pub banks: Array<Gd<AudioBank>>,
+    pub banks: Array<Option<Gd<AudioBank>>>,
     /// Enable opt-in 0.4 Voice management (virtualization, groups, radius).
     #[export]
     #[init(val = false)]
@@ -94,7 +98,6 @@ pub struct KokoroAudioManager {
 struct EventData {
     name: String,
     clips: Vec<String>,
-    bus: String,
     volume: f32,
     pitch: f32,
     looping: bool,
@@ -147,48 +150,109 @@ fn emitter_ids_reject_zero_negative_and_truncation() {
     }
 }
 
-fn read_bindings(event: &AudioEvent) -> Option<Vec<RtpcBinding>> {
+fn read_bindings(event: &AudioEvent, issues: &mut Vec<BankDiagnostic>) -> Vec<RtpcBinding> {
     let names = event.rtpc_parameters.as_slice();
     let targets = event.rtpc_targets.as_slice();
     let input_min = event.rtpc_input_min.as_slice();
     let input_max = event.rtpc_input_max.as_slice();
     let output_min = event.rtpc_output_min.as_slice();
     let output_max = event.rtpc_output_max.as_slice();
-    if [
-        targets.len(),
-        input_min.len(),
-        input_max.len(),
-        output_min.len(),
-        output_max.len(),
-    ]
-    .into_iter()
-    .any(|len| len != 0 && len != names.len())
-        || targets.iter().any(|t| !(0..=2).contains(t))
-    {
-        godot_error!("Kokoro: invalid RTPC arrays in '{}'", event.event_name);
-        return None;
+    for (field, len) in [
+        ("rtpc_targets", targets.len()),
+        ("rtpc_input_min", input_min.len()),
+        ("rtpc_input_max", input_max.len()),
+        ("rtpc_output_min", output_min.len()),
+        ("rtpc_output_max", output_max.len()),
+    ] {
+        if len != 0 && len != names.len() {
+            issues.push(issue(
+                &event.event_name.to_string(),
+                field,
+                format!("expected {} entries, got {len}", names.len()),
+                "Leave empty or align with rtpc_parameters",
+            ));
+        }
     }
-    Some(
-        names
-            .iter()
-            .enumerate()
-            .map(|(i, name)| {
-                let target = match targets.get(i) {
-                    Some(1) => RtpcTarget::Pitch,
-                    Some(2) => RtpcTarget::Pan,
-                    _ => RtpcTarget::Gain,
-                };
-                RtpcBinding::new(
-                    name.to_string(),
-                    target,
-                    input_min.get(i).copied().unwrap_or(0.),
-                    input_max.get(i).copied().unwrap_or(1.),
-                    output_min.get(i).copied().unwrap_or(0.),
-                    output_max.get(i).copied().unwrap_or(1.),
-                )
-            })
-            .collect(),
-    )
+    if let Some(index) = targets.iter().position(|t| !(0..=2).contains(t)) {
+        issues.push(issue(
+            &event.event_name.to_string(),
+            "rtpc_targets",
+            format!("unknown target at index {index}"),
+            "Use 0 (gain), 1 (pitch) or 2 (pan)",
+        ));
+    }
+    names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let target = match targets.get(i) {
+                Some(1) => RtpcTarget::Pitch,
+                Some(2) => RtpcTarget::Pan,
+                _ => RtpcTarget::Gain,
+            };
+            RtpcBinding::new(
+                name.to_string(),
+                target,
+                input_min.get(i).copied().unwrap_or(0.),
+                input_max.get(i).copied().unwrap_or(1.),
+                output_min.get(i).copied().unwrap_or(0.),
+                output_max.get(i).copied().unwrap_or(1.),
+            )
+        })
+        .collect()
+}
+
+fn issue(
+    name: &str,
+    field: &'static str,
+    reason: impl ToString,
+    suggestion: &'static str,
+) -> BankDiagnostic {
+    BankDiagnostic {
+        warning: false,
+        event: Some(name.to_owned()),
+        clip: None,
+        asset: None,
+        field,
+        reason: reason.to_string(),
+        suggestion,
+    }
+}
+
+fn issue_row(d: &BankDiagnostic) -> VarDictionary {
+    let mut row = VarDictionary::new();
+    row.set("severity", if d.warning { "warning" } else { "error" });
+    row.set("field", d.field);
+    row.set("reason", d.reason.as_str());
+    row.set("suggestion", d.suggestion);
+    if let Some(name) = &d.event {
+        row.set("event", name.as_str());
+    }
+    if let Some(i) = d.clip {
+        row.set("clip", i as i64);
+    }
+    if let Some(path) = &d.asset {
+        row.set("asset", path.as_str());
+    }
+    row
+}
+
+fn event_field(field: &'static str) -> &'static str {
+    match field {
+        "name" => "event_name",
+        "selection" => "selection_mode",
+        "weight" => "clip_weights",
+        "asset" => "clips",
+        "loop_start_frames" => "clip_loop_start_frames",
+        "loop_end_frames" => "clip_loop_end_frames",
+        "over_limit" => "over_limit_policy",
+        "switches" => "clip_switch_groups/clip_switch_values",
+        "states" => "clip_state_groups/clip_state_values",
+        "rtpc_bindings.parameter" => "rtpc_parameters",
+        "rtpc_bindings.input" => "rtpc_input_min/rtpc_input_max",
+        "rtpc_bindings.output" => "rtpc_output_min/rtpc_output_max",
+        other => other,
+    }
 }
 
 #[godot_api]
@@ -883,6 +947,8 @@ impl KokoroAudioManager {
         dict.set("dropped_notifications", stats.dropped_notifications as i64);
         dict.set("stream_underruns", stats.stream_underruns as i64);
         dict.set("commands_processed", stats.commands_processed as i64);
+        dict.set("pending_commands", stats.pending_commands as i64);
+        dict.set("sample_rate", control.audio_config().sample_rate as i64);
         dict.set("sample_position", stats.sample_position as i64);
         dict.set("audio_time_seconds", stats.audio_time_seconds);
         dict.set("master_peak", stats.master_peak as f64);
@@ -1052,18 +1118,72 @@ impl KokoroAudioManager {
         result
     }
 
+    /// Add stream and route transitions to the existing notification ring.
+    #[func]
+    fn set_playback_diagnostics(&self, enabled: bool) -> bool {
+        let Some(c) = &self.control else {
+            return false;
+        };
+        c.set_playback_diagnostics(enabled);
+        true
+    }
+
+    /// Drain at most one ring capacity into a new user:// file on the caller thread.
+    #[func]
+    fn export_voice_trace(&self, path: GString) -> i64 {
+        let Some(c) = &self.control else {
+            return -1;
+        };
+        if !valid_trace_path(&path.to_string()) {
+            return -1;
+        }
+        let file = ProjectSettings::singleton()
+            .globalize_path(&path)
+            .to_string();
+        let result =
+            std::fs::File::create_new(file).and_then(|f| export_pending(c, BufWriter::new(f)));
+        match result {
+            Ok(count) => count as i64,
+            Err(err) => {
+                godot_warn!("Kokoro: cannot export trace '{path}': {err}");
+                -1
+            }
+        }
+    }
+
     /// Returns one playback/execution notification, or an empty dictionary.
     #[func]
     fn poll_voice_event(&self) -> VarDictionary {
         let mut result = VarDictionary::new();
-        if let Some((event, instance)) = self
+        if let Some(trace) = self
             .control
             .as_ref()
-            .and_then(EngineControl::poll_voice_event_with_instance)
+            .and_then(EngineControl::poll_voice_trace)
         {
+            let event = trace.event;
             result.set("voice", event.handle.raw() as i64);
-            if let Some(instance) = instance {
+            if let Some(instance) = trace.instance {
                 result.set("instance", instance.0 as i64);
+            }
+            if let Some(id) = trace.object {
+                result.set("object_id", id.0 as i64);
+            }
+            if let Some(id) = trace.event_id {
+                result.set("event_id", id.0 as i64);
+            }
+            if let Some(id) = trace.bus {
+                result.set("bus_id", id.0 as i64);
+            }
+            if let Some(id) = trace.asset_id {
+                result.set("asset_id", id.0 as i64);
+                result.set("asset_revision", trace.asset_revision as i64);
+            }
+            if let Some(frame) = trace.requested_sample {
+                result.set("requested_sample", frame as i64);
+            }
+            result.set("sample_position", event.sample_position as i64);
+            if let Some(cause) = event.transition {
+                result.set("transition", format!("{cause:?}"));
             }
             result.set("kind", format!("{:?}", event.kind));
             if let Some(reason) = event.reason {
@@ -1092,7 +1212,95 @@ impl KokoroAudioManager {
     /// created in GDScript or loaded at runtime.
     #[func]
     fn add_event(&mut self, event: Gd<AudioEvent>) -> bool {
-        self.publish_events(&[event], false)
+        self.publish_events(&[Some(event)], false)
+    }
+
+    /// Preflight a refreshed bank without creating buses or publishing definitions.
+    #[func]
+    fn validate_bank(&self, bank: Option<Gd<AudioBank>>) -> Array<VarDictionary> {
+        let mut rows = Array::new();
+        let (Some(c), Some(bank)) = (&self.control, bank) else {
+            rows.push(&issue_row(&issue(
+                "",
+                "bank",
+                "manager is not running or bank is null",
+                "Pass an AudioBank after the manager is ready",
+            )));
+            return rows;
+        };
+        let events: Vec<_> = bank.bind().events.iter_shared().collect();
+        let mut issues = Vec::new();
+        let mut update = c.begin_bank_update();
+        let mut new_buses = HashSet::new();
+        let mut origins = HashMap::new();
+        for (index, entry) in events.iter().enumerate() {
+            let Some(event) = entry else {
+                let mut row = issue_row(&issue(
+                    "",
+                    "events",
+                    "null event",
+                    "Assign an AudioEvent or remove the slot",
+                ));
+                row.set("event_index", index as i64);
+                rows.push(&row);
+                continue;
+            };
+            let name = event.bind().event_name.to_string();
+            let bus = event.bind().bus.to_string();
+            // Registration creates named buses on demand. Reserve their distinct
+            // names locally and use Master solely for the core's ID check.
+            let id = if bus.is_empty() {
+                BusId::MASTER
+            } else if let Some(id) = c.bus_id(&bus) {
+                id
+            } else {
+                if bus.trim().is_empty()
+                    || (new_buses.insert(bus)
+                        && c.bus_count() + new_buses.len() > c.config().max_buses)
+                {
+                    issues.push(issue(
+                        &name,
+                        "bus",
+                        "empty bus name or bus capacity exceeded",
+                        "Use Master or an existing bus",
+                    ));
+                }
+                BusId::MASTER
+            };
+            let mut indices = Vec::new();
+            let definition =
+                Self::compile_event(event, &mut update, true, id, &mut indices, &mut issues);
+            if let Err(err) = update.add_event(definition) {
+                issues.push(issue(
+                    &name,
+                    "event_name",
+                    err,
+                    "Give each event a unique name",
+                ));
+            } else {
+                origins.insert(name, (index, indices, event.get_path()));
+            }
+            for d in issues.drain(..) {
+                let mut row = issue_row(&d);
+                row.set("event_index", index as i64);
+                row.set("resource", &event.get_path());
+                rows.push(&row);
+            }
+        }
+        for mut d in c.diagnose_bank_update(&update) {
+            let origin = d.event.as_ref().and_then(|name| origins.get(name));
+            d.field = event_field(d.field);
+            if let Some((_, indices, _)) = origin {
+                d.clip = d.clip.map(|i| indices[i]);
+            }
+            let mut row = issue_row(&d);
+            if let Some((i, _, path)) = origin {
+                row.set("event_index", *i as i64);
+                row.set("resource", path);
+            }
+            rows.push(&row);
+        }
+        rows
     }
 
     /// Stops the global output stream and releases the engine control.
@@ -1264,6 +1472,40 @@ impl KokoroAudioManager {
     }
     #[func]
     fn post_event(&self, name: GString, object: i64, emitter: i64) -> i64 {
+        self.submit_instance(name, object, emitter, None)
+    }
+
+    /// Absolute engine frame; returns an instance ID, like post_event.
+    #[func]
+    fn schedule_instance(
+        &self,
+        name: GString,
+        object: i64,
+        emitter: i64,
+        at_sample: i64,
+        policy: i32,
+        grid: i64,
+    ) -> i64 {
+        let Some(late) = u32::try_from(policy)
+            .ok()
+            .and_then(|code| LatePolicy::from_code(code, grid.max(0) as u64))
+        else {
+            godot_error!("Kokoro: invalid late policy or grid");
+            return 0;
+        };
+        let Ok(at) = u64::try_from(at_sample) else {
+            return 0;
+        };
+        self.submit_instance(name, object, emitter, Some((at, late)))
+    }
+
+    fn submit_instance(
+        &self,
+        name: GString,
+        object: i64,
+        emitter: i64,
+        schedule: Option<(u64, LatePolicy)>,
+    ) -> i64 {
         let Some(c) = &self.control else {
             return 0;
         };
@@ -1275,10 +1517,15 @@ impl KokoroAudioManager {
             };
             params.options = params.options.on_emitter(id);
         }
-        match c.post_event(&name.to_string(), AudioObjectId(object as u64), params) {
+        let actor = AudioObjectId(object as u64);
+        let result = match schedule {
+            Some((at, late)) => c.schedule_instance(&name.to_string(), actor, params, at, late),
+            None => c.post_event(&name.to_string(), actor, params),
+        };
+        match result {
             Ok(instance) => instance.id.0 as i64,
             Err(e) => {
-                godot_error!("Kokoro: post_event: {e}");
+                godot_error!("Kokoro: submit instance: {e}");
                 0
             }
         }
@@ -1298,6 +1545,73 @@ impl KokoroAudioManager {
             .as_ref()
             .is_some_and(|c| report("stop_instance", c.stop_instance(EventInstanceId(id as u64))))
     }
+}
+
+fn valid_trace_path(path: &str) -> bool {
+    path.strip_prefix("user://").is_some_and(|name| {
+        name.ends_with(".jsonl")
+            && !name.contains(['\\', ':'])
+            && name.split('/').all(|s| !matches!(s, "" | "." | ".."))
+    })
+}
+
+fn export_pending(c: &EngineControl, mut writer: impl Write) -> std::io::Result<usize> {
+    let logical = c
+        .voice_management_config()
+        .map_or(c.config().max_voices, |m| m.max_logical_voices);
+    let mut count = 0;
+    for row in
+        std::iter::from_fn(|| c.poll_voice_trace()).take(c.config().max_commands + logical + 16)
+    {
+        row.write_json_line(&mut writer)?;
+        count += 1;
+    }
+    writer.flush()?;
+    Ok(count)
+}
+
+#[test]
+fn trace_paths_are_user_files_only() {
+    assert!(valid_trace_path("user://logs/steps.jsonl"));
+    for path in [
+        "user://../trace.jsonl",
+        "user://D:/log.jsonl",
+        "res://trace.jsonl",
+        "user://a\\..\\trace.jsonl",
+        "user://save.dat",
+        "user:///a.jsonl",
+    ] {
+        assert!(!valid_trace_path(path));
+    }
+}
+
+#[test]
+fn trace_export_preserves_frame_zero_and_consumes_the_shared_ring() {
+    let (c, mut r) = create_engine(EngineConfig::default()).unwrap();
+    let id = c
+        .register_asset_buffer(None, kokoro::types::AudioBuffer::new(1, 1024), 48000)
+        .unwrap();
+    c.register_event(
+        EventDefinition::new("step", BusId::MASTER)
+            .with_clip(ClipDefinition::new(c.asset(id).unwrap())),
+    )
+    .unwrap();
+    c.set_playback_diagnostics(true);
+    c.set_bus_mute(BusId::MASTER, true).unwrap();
+    let actor = c.create_audio_object().unwrap();
+    c.schedule_instance("step", actor, Default::default(), 0, LatePolicy::Skip)
+        .unwrap();
+    r.render_block(64);
+    let mut out = Vec::new();
+    assert_eq!(export_pending(&c, &mut out).unwrap(), 3);
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.lines().count(), 3);
+    assert!(
+        text.lines()
+            .all(|line| line.contains("\"requested_sample\":0"))
+    );
+    assert!(text.contains("\"kind\":\"RouteMuted\""));
+    assert!(c.poll_voice_trace().is_none());
 }
 
 fn report(operation: &str, result: Result<(), EngineError>) -> bool {
@@ -1405,29 +1719,60 @@ impl KokoroAudioManager {
     }
 
     fn register_all_events(&self) -> bool {
-        let mut events: Vec<Gd<AudioEvent>> = self.events.iter_shared().collect();
+        let mut events: Vec<_> = self.events.iter_shared().collect();
         for bank in self.banks.iter_shared() {
+            let Some(bank) = bank else {
+                godot_error!("Kokoro: null AudioBank");
+                return false;
+            };
             events.extend(bank.bind().events.iter_shared());
         }
         self.publish_events(&events, true)
     }
 
-    fn publish_events(&self, events: &[Gd<AudioEvent>], refresh: bool) -> bool {
+    fn publish_events(&self, events: &[Option<Gd<AudioEvent>>], refresh: bool) -> bool {
         let Some(c) = &self.control else {
             return false;
         };
         let mut update = c.begin_bank_update();
-        for event in events {
-            let Some(definition) = self.compile_event(event, &mut update, refresh) else {
+        for entry in events {
+            let Some(event) = entry else {
+                godot_error!("Kokoro: null AudioEvent");
                 return false;
             };
+            let mut issues = Vec::new();
+            let mut definition = Self::compile_event(
+                event,
+                &mut update,
+                refresh,
+                BusId::MASTER,
+                &mut Vec::new(),
+                &mut issues,
+            );
+            if !issues.is_empty() {
+                for d in issues {
+                    godot_error!(
+                        "Kokoro: {} {} {:?}: {}. {}",
+                        definition.name,
+                        d.field,
+                        d.asset,
+                        d.reason,
+                        d.suggestion
+                    );
+                }
+                return false;
+            }
+            let Some(bus) = self.ensure_bus(&event.bind().bus.to_string()) else {
+                return false;
+            };
+            definition.bus = bus;
             if !report("stage event", update.add_event(definition)) {
                 return false;
             }
         }
         match c.commit_bank_update(update) {
             Ok(ids) => {
-                for (entry, id) in events.iter().zip(ids) {
+                for (entry, id) in events.iter().flatten().zip(ids) {
                     godot_print!(
                         "Kokoro: registered event '{}' ({id:?})",
                         entry.bind().event_name
@@ -1443,11 +1788,13 @@ impl KokoroAudioManager {
     }
 
     fn compile_event(
-        &self,
         event: &Gd<AudioEvent>,
         update: &mut BankUpdate,
         refresh: bool,
-    ) -> Option<EventDefinition> {
+        bus: BusId,
+        indices: &mut Vec<usize>,
+        issues: &mut Vec<BankDiagnostic>,
+    ) -> EventDefinition {
         let data = {
             let event = event.bind();
             EventData {
@@ -1458,7 +1805,6 @@ impl KokoroAudioManager {
                     .iter()
                     .map(|path| path.to_string())
                     .collect(),
-                bus: event.bus.to_string(),
                 volume: event.volume,
                 pitch: event.pitch,
                 looping: event.looping,
@@ -1500,7 +1846,7 @@ impl KokoroAudioManager {
                     .iter()
                     .map(|value| value.to_string())
                     .collect(),
-                rtpc_bindings: read_bindings(&event)?,
+                rtpc_bindings: read_bindings(&event, issues),
                 streaming: event.streaming,
                 cooldown_ms: event.cooldown_ms,
                 clip_loop_start_frames: event.clip_loop_start_frames.as_slice().to_vec(),
@@ -1513,49 +1859,89 @@ impl KokoroAudioManager {
             }
         };
 
-        if data.name.is_empty() {
-            godot_error!("Kokoro: AudioEvent has an empty event_name; skipping");
-            return None;
-        }
         let n = data.clips.len();
-        if [
-            data.weights.len(),
-            data.clip_loop_start_frames.len(),
-            data.clip_loop_end_frames.len(),
-            data.clip_switch_groups.len(),
-            data.clip_state_groups.len(),
-        ]
-        .into_iter()
-        .any(|len| len != 0 && len != n)
-            || data.clip_switch_groups.len() != data.clip_switch_values.len()
-            || data.clip_state_groups.len() != data.clip_state_values.len()
-            || data
-                .clip_switch_groups
-                .iter()
-                .zip(&data.clip_switch_values)
-                .chain(data.clip_state_groups.iter().zip(&data.clip_state_values))
-                .any(|(group, value)| group.is_empty() != value.is_empty())
-            || data
-                .clip_loop_start_frames
-                .iter()
-                .any(|&frame| frame < 0 || (data.streaming && frame != 0))
-            || (data.streaming && data.clip_loop_end_frames.iter().any(|&frame| frame > 0))
-            || !(0..=3).contains(&data.attenuation_model)
-            || !(0..=4).contains(&data.selection)
-        {
-            godot_error!("Kokoro: invalid parallel arrays or mode in '{}'", data.name);
-            return None;
+        for (field, len) in [
+            ("clip_weights", data.weights.len()),
+            ("clip_loop_start_frames", data.clip_loop_start_frames.len()),
+            ("clip_loop_end_frames", data.clip_loop_end_frames.len()),
+            ("clip_switch_groups", data.clip_switch_groups.len()),
+            ("clip_switch_values", data.clip_switch_values.len()),
+            ("clip_state_groups", data.clip_state_groups.len()),
+            ("clip_state_values", data.clip_state_values.len()),
+        ] {
+            if len != 0 && len != n {
+                issues.push(issue(
+                    &data.name,
+                    field,
+                    format!("expected {n} entries, got {len}"),
+                    "Leave empty or align with clips",
+                ));
+            }
+        }
+        if !(0..=3).contains(&data.attenuation_model) {
+            issues.push(issue(
+                &data.name,
+                "attenuation_model",
+                "unknown attenuation model",
+                "Use 0..3",
+            ));
+        }
+        if !(0..=4).contains(&data.selection) {
+            issues.push(issue(
+                &data.name,
+                "selection_mode",
+                "unknown selection mode",
+                "Use 0..4",
+            ));
         }
 
         let mut clips = Vec::new();
         for (index, path) in data.clips.iter().enumerate() {
+            let clip_issue = |field, reason: String, fix| BankDiagnostic {
+                clip: Some(index),
+                asset: Some(path.clone()),
+                ..issue(&data.name, field, reason, fix)
+            };
+            for (field, groups, values) in [
+                (
+                    "clip_switch_values",
+                    &data.clip_switch_groups,
+                    &data.clip_switch_values,
+                ),
+                (
+                    "clip_state_values",
+                    &data.clip_state_groups,
+                    &data.clip_state_values,
+                ),
+            ] {
+                let group = groups.get(index);
+                let value = values.get(index);
+                if group.map(String::is_empty) != value.map(String::is_empty) {
+                    issues.push(clip_issue(
+                        field,
+                        "incomplete condition".into(),
+                        "Provide both group and value or leave both empty",
+                    ));
+                }
+            }
+            if data
+                .clip_loop_start_frames
+                .get(index)
+                .is_some_and(|&v| v < 0)
+            {
+                issues.push(clip_issue(
+                    "clip_loop_start_frames",
+                    "negative start".into(),
+                    "Use a nonnegative engine frame",
+                ));
+            }
             if !FileAccess::file_exists(path) {
-                godot_error!(
-                    "Kokoro: event '{}' clip '{}' not found (is it included in the export?)",
-                    data.name,
-                    path
-                );
-                return None;
+                issues.push(clip_issue(
+                    "clips",
+                    "file not found".into(),
+                    "Check the path and include the original file in the export",
+                ));
+                continue;
             }
             let mode = if data.streaming {
                 LoadMode::Streaming
@@ -1568,8 +1954,12 @@ impl KokoroAudioManager {
                 match update.try_cached_asset(path, mode) {
                     Ok(asset) => asset,
                     Err(err) => {
-                        godot_error!("Kokoro: cannot register clip '{path}': {err}");
-                        return None;
+                        issues.push(clip_issue(
+                            "streaming",
+                            err.to_string(),
+                            "Use one loading mode per path",
+                        ));
+                        continue;
                     }
                 }
             };
@@ -1578,19 +1968,23 @@ impl KokoroAudioManager {
             } else {
                 let bytes = FileAccess::get_file_as_bytes(path);
                 if bytes.is_empty() {
-                    godot_error!(
-                        "Kokoro: event '{}' clip '{}' is empty or unreadable",
-                        data.name,
-                        path
-                    );
-                    return None;
+                    issues.push(clip_issue(
+                        "clips",
+                        "empty or unreadable file".into(),
+                        "Check file contents and permissions",
+                    ));
+                    continue;
                 }
                 let extension = path.rsplit_once('.').map(|(_, ext)| ext.to_string());
                 match update.load_bytes(path, bytes.as_slice(), extension.as_deref(), mode) {
                     Ok(asset) => asset,
                     Err(err) => {
-                        godot_error!("Kokoro: failed to decode clip '{}': {err}", path);
-                        return None;
+                        issues.push(clip_issue(
+                            "clips",
+                            err.to_string(),
+                            "Check format, budget and loading mode for this path",
+                        ));
+                        continue;
                     }
                 }
             };
@@ -1629,17 +2023,9 @@ impl KokoroAudioManager {
                     },
                 );
             }
+            indices.push(index);
             clips.push(clip);
         }
-        if clips.is_empty() {
-            godot_error!(
-                "Kokoro: event '{}' has no usable clips; skipping",
-                data.name
-            );
-            return None;
-        }
-
-        let bus = self.ensure_bus(&data.bus)?;
         let mut definition = EventDefinition::new(data.name.clone(), bus);
         definition.clips = clips;
         definition.rtpc_bindings = data.rtpc_bindings;
@@ -1702,30 +2088,44 @@ impl KokoroAudioManager {
             3 => Some(VoicePolicy::KillIfFiniteElseVirtual),
             _ => None,
         };
-        let Some(below) = map_action(data.below_threshold_policy) else {
-            godot_error!("Kokoro: invalid below_threshold_policy in '{}'", data.name);
-            return None;
-        };
-        let Some(over) = map_action(data.over_limit_policy) else {
-            godot_error!("Kokoro: invalid over_limit_policy in '{}'", data.name);
-            return None;
-        };
-        definition.below_threshold = below;
-        definition.over_limit = over;
+        if let Some(below) = map_action(data.below_threshold_policy) {
+            definition.below_threshold = below;
+        } else {
+            issues.push(issue(
+                &data.name,
+                "below_threshold_policy",
+                "unknown policy",
+                "Use 0..3",
+            ));
+        }
+        if let Some(over) = map_action(data.over_limit_policy) {
+            definition.over_limit = over;
+        } else {
+            issues.push(issue(
+                &data.name,
+                "over_limit_policy",
+                "unknown policy",
+                "Use 1..3",
+            ));
+        }
         match data.on_realize_policy {
             -1 => {}
             0 => definition.set_on_realize(RealizePolicy::Restart),
             1 => definition.set_on_realize(RealizePolicy::Resume),
             2 => definition.set_on_realize(RealizePolicy::PlayFromElapsedTime),
             _ => {
-                godot_error!("Kokoro: invalid on_realize_policy in '{}'", data.name);
-                return None;
+                issues.push(issue(
+                    &data.name,
+                    "on_realize_policy",
+                    "unknown policy",
+                    "Use -1..2",
+                ));
             }
         }
         if data.max_virtual_ms > 0.0 {
             definition.max_virtual_ms = Some(data.max_virtual_ms);
         }
 
-        Some(definition)
+        definition
     }
 }
