@@ -210,6 +210,9 @@ func run(
 		print("[SMOKE] FAIL: footstep trace or JSONL export")
 		ok = false
 	manager.set_playback_diagnostics(false)
+	if not await _check_spatial_mix(scene, manager):
+		print("[SMOKE] FAIL: split listeners, zone return or bus automation")
+		ok = false
 	if manager.bus_meter("Master").get("rms", 0.0) <= 0.0:
 		ok = false
 	var final_stats := manager.stats()
@@ -301,3 +304,64 @@ func _check_trace(scene: Node, manager: KokoroAudioManager) -> bool:
 			found = record.object_id == demo.actor_b and record.handle > 0 and record.asset_id > 0
 	print("[SMOKE] footsteps: ", pair, " started=", started, " conditions=", rejected, " route_muted=", found, " exported=", count)
 	return found and count == lines.size()
+
+func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
+	var step := AudioEvent.new()
+	step.event_name = "SFX.RoomProbe"
+	step.bus = "ProbeDry"
+	step.clips = PackedStringArray(["res://audio/footstep.wav"])
+	step.spatial = true
+	step.looping = true
+	step.attenuation_model = 4
+	var bank := AudioBank.new()
+	bank.events.append(step)
+	step.attenuation_curve = PackedVector2Array([Vector2(1.2, 0.5)])
+	var issues := manager.validate_bank(bank)
+	if issues.is_empty() or issues[0].field != "attenuation_curve":
+		return false
+	step.attenuation_curve = PackedVector2Array([Vector2(0.5, 0.7)])
+	if not manager.validate_bank(bank).is_empty() or not manager.add_event(step):
+		return false
+	manager.set_bus_volume("Room", 1.0)
+	manager.set_bus_volume("ProbeOut", 1.0)
+	manager.set_bus_mute("ProbeDry", true)
+	manager.add_lowpass_effect("Room", 7000, 0.7)
+	var routes := [{"source":"SFX", "target":"Reverb", "gain":0.25}]
+	if not manager.replace_bus_sends(routes + [{"source":"Room", "target":"ProbeOut", "gain":0}]):
+		return false
+	if manager.replace_bus_sends([{"source":"Room", "target":"Missing", "gain":1}]):
+		return false
+	var send := {"kind":"send", "bus":"Room", "target":"ProbeOut"}
+	var q := {"kind":"q", "bus":"Room", "index":0}
+	if not manager.bind_bus_rtpc("Depth", send, Vector2(0, 1), Vector2(0, 1), 1):
+		return false
+	if not manager.bind_bus_rtpc("Depth", q, Vector2(0, 1), Vector2(0.7, 1.1), 0):
+		return false
+	manager.set_rtpc("Depth", 1.0)
+	var zone := {"center":Vector3.ZERO, "inner_radius":3, "outer_radius":5, "send":0.5}
+	if not manager.set_reverb_zones("Room", [zone]):
+		return false
+	var id := manager.create_emitter()
+	scene.camera_listener.set_active(false)
+	var camera := Transform3D.IDENTITY
+	var ok := manager.set_listeners([{"camera":camera, "anchor":Vector3.ZERO}, {"camera":camera, "velocity":Vector3.ZERO, "weight":1}])
+	ok = manager.set_emitter_motion(id, Vector3(0, 0, -2), Vector3(0, 0, 2)) and ok
+	ok = manager.set_emitter_occlusion(id, 1, manager.stats().sample_position, 1.0) and ok
+	var instance := manager.post_event(step.event_name, scene.object_demo.actor_a, id)
+	await scene.get_tree().create_timer(0.15).timeout
+	var wet := float(manager.bus_meter("ProbeOut").get("peak", 0.0))
+	ok = instance > 0 and wet > 0.0 and ok
+	ok = manager.set_bus_effect_bypass("Room", 0, true, 5.0) and ok
+	ok = manager.clear_rtpc("Depth") and ok
+	await scene.get_tree().create_timer(0.1).timeout
+	var cleared := float(manager.bus_meter("ProbeOut").get("peak", -1.0))
+	ok = cleared == 0.0 and ok
+	ok = manager.stop_instance(instance) and ok
+	manager.destroy_emitter(id)
+	scene.camera_listener.set_active(true)
+	ok = manager.unbind_bus_rtpc("Depth", send) and ok
+	ok = manager.unbind_bus_rtpc("Depth", q) and ok
+	ok = manager.replace_bus_sends(routes) and ok
+	ok = manager.set_reverb_zones("Room", []) and ok
+	print("[SMOKE] spatial return peak=", wet, " cleared=", cleared)
+	return ok

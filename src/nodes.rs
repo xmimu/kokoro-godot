@@ -12,6 +12,9 @@ use crate::audio_manager::KokoroAudioManager;
 pub struct KokoroAudioEmitter3D {
     base: Base<Node3D>,
     emitter_id: i64,
+    /// Host-supplied metres per second. Leave at zero for teleports.
+    #[export]
+    pub velocity: Vector3,
 }
 
 #[godot_api]
@@ -90,7 +93,7 @@ impl KokoroAudioEmitter3D {
         let position = self.base().get_global_position();
         manager
             .bind()
-            .set_emitter_position(self.emitter_id, position);
+            .set_emitter_motion(self.emitter_id, position, self.velocity);
     }
 }
 

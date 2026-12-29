@@ -50,7 +50,7 @@ func update(
 		"Kokoro Audio Demo\n"
 		+ "Space shoot F spatial M mute L stop\n"
 		+ "R music V virtual X destroy/recreate actor\n"
-		+ "G garden loops  T trace two steps\n"
+		+ "G garden  T trace steps  U underwater\n"
 		+ "1 A step 2 B step 3 surface 4 speed\n"
 		+ "5 loop 6 override 7 clear 8 importance\n"
 		+ actor_a_line + "\n"

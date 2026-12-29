@@ -65,9 +65,13 @@ pub struct AudioEvent {
     #[export]
     #[init(val = 1.0)]
     pub rolloff: f32,
-    /// Attenuation model: 0 = inverse distance, 1 = linear, 2 = exponential, 3 = none.
+    /// Attenuation: 0 inverse, 1 linear, 2 exponential, 3 none, 4 custom curve.
     #[export]
     pub attenuation_model: i32,
+    /// Up to six interior (normalized distance, gain) pairs for model 4.
+    #[export]
+    #[init(val = PackedVector2Array::default())]
+    pub attenuation_curve: PackedVector2Array,
     /// Fade-in time in milliseconds.
     #[export]
     pub fade_in_ms: f32,

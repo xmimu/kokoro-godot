@@ -17,6 +17,7 @@ extends Node3D
 ##   V      - toggle forced virtualization of the music loop
 ##   G      - play 3 overlapping SFX.Garden loops to show max-within-radius
 ##   T      - schedule two footsteps, then export the trace to user://
+##   U      - toggle underwater SFX filtering and reverb send
 
 const AudioSetup := preload("res://scripts/kokoro_audio_setup.gd")
 const ObjectDemo := preload("res://scripts/object_demo.gd")
@@ -30,6 +31,7 @@ var actor_a_emitter: KokoroAudioEmitter3D
 var actor_b_emitter: KokoroAudioEmitter3D
 var actor_a_anchor: Node3D
 var camera: Camera3D
+var camera_listener: KokoroAudioListener3D
 var object_demo: ObjectDemo
 var demo_hud: DemoHud
 var orbit_time := 0.0
@@ -38,6 +40,7 @@ var music_voice := 0
 var music_muted := false
 var music_virtual := false
 var tracing := false
+var underwater := false
 
 func _ready() -> void:
 	manager = get_node("/root/AudioManager")
@@ -47,7 +50,7 @@ func _ready() -> void:
 	camera = get_node("Camera3D") as Camera3D
 	camera.position = Vector3(0.0, 2.2, 7.0)
 	camera.rotation_degrees = Vector3(-12.0, 0.0, 0.0)
-	var camera_listener := KokoroAudioListener3D.new()
+	camera_listener = KokoroAudioListener3D.new()
 	camera.add_child(camera_listener)
 	var sun := get_node("Sun") as DirectionalLight3D
 	sun.rotation_degrees = Vector3(-52.0, -32.0, 0.0)
@@ -148,6 +151,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			manager.play_event_at("SFX.Garden", Vector3(1.5, 0.0, -2.5))
 		KEY_T:
 			_trace_steps()
+		KEY_U:
+			underwater = not underwater
+			if underwater:
+				manager.set_rtpc("Depth", 1.0)
+			else:
+				manager.clear_rtpc("Depth")
+			print("[MIX] underwater=", underwater)
 
 func _trace_steps() -> void:
 	if tracing or not object_demo.has_actor_a() or "--smoke-test" in OS.get_cmdline_user_args():

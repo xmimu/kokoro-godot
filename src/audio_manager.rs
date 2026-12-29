@@ -17,6 +17,7 @@ use std::io::{BufWriter, Write};
 
 use crate::audio_event::{AudioBank, AudioEvent};
 use crate::audio_stream::MiddlewareAudioStream;
+mod scene;
 
 /// Global Kokoro audio manager (autoload name: `AudioManager`).
 ///
@@ -111,6 +112,7 @@ struct EventData {
     max_distance: f32,
     rolloff: f32,
     attenuation_model: i32,
+    attenuation_curve: Option<kokoro::spatial::AttenuationCurve>,
     fade_in_ms: f32,
     fade_out_ms: f32,
     volume_randomization: f32,
@@ -1818,6 +1820,18 @@ impl KokoroAudioManager {
                 max_distance: event.max_distance,
                 rolloff: event.rolloff,
                 attenuation_model: event.attenuation_model,
+                attenuation_curve: if event.attenuation_model == 4 {
+                    let knots: Vec<_> = event
+                        .attenuation_curve
+                        .as_slice()
+                        .iter()
+                        .take(7)
+                        .map(|p| (p.x, p.y))
+                        .collect();
+                    kokoro::spatial::AttenuationCurve::new(&knots)
+                } else {
+                    None
+                },
                 fade_in_ms: event.fade_in_ms,
                 fade_out_ms: event.fade_out_ms,
                 volume_randomization: event.volume_randomization,
@@ -1878,12 +1892,20 @@ impl KokoroAudioManager {
                 ));
             }
         }
-        if !(0..=3).contains(&data.attenuation_model) {
+        if data.attenuation_model == 4 && data.attenuation_curve.is_none() {
+            issues.push(issue(
+                &data.name,
+                "attenuation_curve",
+                "invalid attenuation curve",
+                "Use up to six increasing distances in (0,1) with gains in [0,1]",
+            ));
+        }
+        if !(0..=4).contains(&data.attenuation_model) {
             issues.push(issue(
                 &data.name,
                 "attenuation_model",
                 "unknown attenuation model",
-                "Use 0..3",
+                "Use 0..4",
             ));
         }
         if !(0..=4).contains(&data.selection) {
@@ -2059,6 +2081,10 @@ impl KokoroAudioManager {
                     rolloff: data.rolloff,
                 },
                 3 => AttenuationModel::None,
+                4 => data
+                    .attenuation_curve
+                    .map(AttenuationModel::Curve)
+                    .unwrap_or(AttenuationModel::Linear),
                 _ => AttenuationModel::InverseDistance {
                     rolloff: data.rolloff,
                 },
