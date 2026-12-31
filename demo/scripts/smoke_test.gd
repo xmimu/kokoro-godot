@@ -396,8 +396,9 @@ func _check_hrtf_bank(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	if not manager.load_hrtf_bank(path, 32768):
 		return false
 	var peak := await _peak_over_window(tree, manager)
+	var nearest_bytes := int(manager.stats().resident_effect_bytes)
 	var bytes := FileAccess.get_file_as_bytes(path)
-	if peak <= 0 or not manager.set_hrtf_bank(bytes, 32768):
+	if peak <= 0 or not manager.set_hrtf_bank(bytes, 32768, true):
 		return false
 	bytes[bytes.size() - 1] ^= 1
 	var before := await _peak_over_window(tree, manager)
@@ -405,8 +406,8 @@ func _check_hrtf_bank(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	if manager.set_hrtf_bank(bytes, 32768) or manager.load_hrtf_bank(path + ".missing", 32768):
 		return false
 	var after := await _peak_over_window(tree, manager)
-	var retained := resident > 0 and resident == int(manager.stats().resident_effect_bytes)
-	print("[SMOKE] HRTF ", rate, " file=", peak, " bytes=", before, " rollback=", after, " retained=", retained)
+	var retained := resident > nearest_bytes and resident == int(manager.stats().resident_effect_bytes)
+	print("[SMOKE] HRTF ", rate, " nearest=", peak, " bilinear=", before, " rollback=", after, " retained=", retained)
 	return before > 0 and after > 0 and retained
 
 # Footsteps have a quiet tail. Check a window of fresh audio blocks rather

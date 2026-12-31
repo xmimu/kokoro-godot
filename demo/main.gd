@@ -159,7 +159,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				print("[SPATIAL] binaural=", headphones)
 		KEY_B:
 			var path := "res://audio/axes_%d.khrtf" % manager.stats().sample_rate
-			if manager.load_hrtf_bank(path, 32768):
+			if manager.load_hrtf_bank(path, 32768, true):
 				headphones = true
 				print("[SPATIAL] using synthetic demo bank ", path)
 			else:

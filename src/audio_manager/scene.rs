@@ -152,7 +152,12 @@ impl KokoroAudioManager {
 
     /// Read an offline-compiled .khrtf via Godot's virtual filesystem, including PCKs.
     #[func]
-    fn load_hrtf_bank(&self, path: GString, tap_budget: i64) -> bool {
+    fn load_hrtf_bank(
+        &self,
+        path: GString,
+        tap_budget: i64,
+        #[opt(default = false)] bilinear: bool,
+    ) -> bool {
         if self.control.is_none() || tap_budget <= 0 || !FileAccess::file_exists(&path) {
             return false;
         }
@@ -164,19 +169,27 @@ impl KokoroAudioManager {
             return false;
         }
         let bytes = file.get_buffer(length as i64);
-        bytes.len() == length as usize && self.set_hrtf_bank(bytes, tap_budget)
+        bytes.len() == length as usize && self.set_hrtf_bank(bytes, tap_budget, bilinear)
     }
 
     /// Validate before publication. Neither the input bytes nor the file are retained.
     #[func]
-    fn set_hrtf_bank(&self, bytes: PackedByteArray, tap_budget: i64) -> bool {
+    fn set_hrtf_bank(
+        &self,
+        bytes: PackedByteArray,
+        tap_budget: i64,
+        #[opt(default = false)] bilinear: bool,
+    ) -> bool {
         let (Some(c), Ok(budget)) = (&self.control, usize::try_from(tap_budget)) else {
             return false;
         };
-        let Ok(compiled) = kokoro_hrtf::CompiledHrtf::from_bytes(bytes.as_slice()) else {
+        let Ok(mut compiled) = kokoro_hrtf::CompiledHrtf::from_bytes(bytes.as_slice()) else {
             return false;
         };
         if compiled.bank.sample_rate() != c.audio_config().sample_rate {
+            return false;
+        }
+        if bilinear && compiled.bank.enable_bilinear_interpolation().is_err() {
             return false;
         }
         report(

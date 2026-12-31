@@ -641,9 +641,11 @@ AudioManager.set_hrir(AudioManager.stats().sample_rate, points, 32768)
 ```gdscript
 var rate := int(AudioManager.stats().sample_rate)
 var path := "res://audio/axes_%d.khrtf" % rate
-if not AudioManager.load_hrtf_bank(path, 32768):
+if not AudioManager.load_hrtf_bank(path, 32768, true):
     push_warning("Cannot load %s, keeping previous mode" % path)
 ```
+
+第三个参数 `bilinear` 默认为 `false`，按最近方向选取脉冲。设为 `true` 会在主线程预建仰角圈索引，按逐耳到达时间对齐相邻方位，再做双线性插值。字节接口也可调用 `set_hrtf_bank(bytes, 32768, true)`。每个非极点仰角圈至少需要三个方向，最大方位间隔 180°。不满足条件时返回 `false` 并保留当前设置。核心仓库 `docs/HRTF.md` 记录了水平与垂直留出结果，稀疏仰角仍有误差。
 
 Demo 只用六个方向的合成脉冲演示接口。安装核心的 `tools/hrtf/requirements.txt` 后可用 `python tools/make_demo_hrtf.py ../kokoro/tools/hrtf/compile_sofa.py` 重建。冒烟测试会尝试错采样率、文件及字节加载，再破坏校验和并请求不存在的文件，核对返回信号、驻留内存和关闭后的回收。在其他采样率下只检查错采样率拒绝并打印跳过原因。
 
