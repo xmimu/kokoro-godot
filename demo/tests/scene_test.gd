@@ -79,23 +79,6 @@ func _ready() -> void:
 		await get_tree().create_timer(0.25).timeout
 		_check(AudioManager.stats().active_voices == 0, "stop all")
 	if await _go(KEY_F7, 6):
-		var eq = get_tree().current_scene
-		_check(eq.slot == 0, "one master EQ slot")
-		_check(AudioManager.add_eq_effect("Master", [eq.bands[0], {"kind": "bad"}]) == -1, "reject partial EQ chain")
-		var invalid: Dictionary = eq.bands[1].duplicate()
-		invalid.q = 0.0
-		_check(AudioManager.add_eq_effect("Master", [invalid]) == -1, "reject invalid Q")
-		for key in [KEY_R, KEY_SPACE, KEY_1, KEY_Q, KEY_F, KEY_W]:
-			_key(key)
-		var low: Dictionary = eq.bands[0]
-		_check(low.gain_db == 9 and low.frequency == 320 and low.q == 1, "edit shelf")
-		_check(await Probe.peak_over_window(get_tree(), AudioManager, "Master") > 0, "EQ passes audio")
-		_key(KEY_B)
-		_check(eq.bypassed, "bypass EQ")
-		_key(KEY_X)
-		for band in eq.bands:
-			_check(band.gain_db == 0, "reset EQ")
-	if await _go(KEY_F8, 7):
 		var emission = get_tree().current_scene
 		var id: int = emission.get_node("Source").get_emitter_id()
 		_check(not AudioManager.set_emitter_directivity(id, Vector3.ZERO, 30, 110, 0.1), "reject invalid axis")
@@ -114,7 +97,7 @@ func _ready() -> void:
 		print("[SCENES] front=", front, " rear=", rear, " omni=", omni, " air20m=", far)
 		_check(rear > 0 and rear < front * 0.35 and omni > rear * 3, "cone and omni output")
 		_check(emission.air and emission.distance == 2 and far > 0 and far < omni, "air loss at 20 m")
-	if await _go(KEY_F9, 8):
+	if await _go(KEY_F8, 7):
 		_key(KEY_R)
 		await get_tree().create_timer(0.35).timeout
 		var limited := await Probe.peak_over_window(get_tree(), AudioManager, "Master", 0.35)
@@ -139,12 +122,22 @@ func _ready() -> void:
 		var levels := AudioManager.stats()
 		print("[SCENES] LUFS=", levels.momentary_lufs, " TP=", levels.true_peak)
 		_check(levels.momentary_lufs > -90 and levels.true_peak > 0, "live levels")
-	_click(Vector2(370, 36))
+	_click(Vector2(424, 36))
 	if await _at(0):
 		_check(not get_tree().current_scene.muted and not get_tree().current_scene.automatic, "re-entry resets state")
 		_key(KEY_R)
 		await get_tree().create_timer(0.2).timeout
 		_check(AudioManager.bus_meter("Music").get("peak", 0.0) > 0, "music bus unmuted after re-entry")
+		# Exercise the developer API without exposing an EQ editor in the demo.
+		var band := {"kind": "peak", "frequency": 1200, "q": 1.0, "gain_db": -6.0}
+		_check(AudioManager.add_eq_effect("Master", [band, {"kind": "bad"}]) == -1, "reject partial EQ chain")
+		var invalid := band.duplicate()
+		invalid.q = 0.0
+		_check(AudioManager.add_eq_effect("Master", [invalid]) == -1, "reject invalid Q")
+		var slot := AudioManager.add_eq_effect("Master", [band, band])
+		_check(slot >= 0 and AudioManager.set_bus_effect_param_at("Master", slot, "b2.gain_db", -3.0), "update EQ band")
+		_check(await Probe.peak_over_window(get_tree(), AudioManager, "Master") > 0, "EQ passes audio")
+		_check(AudioManager.set_bus_effect_bypass("Master", slot, true, 5.0), "bypass EQ")
 		_click(Vector2(90, 36))
 		await _at(-1)
 	for i in Hud.SCENES.size():
