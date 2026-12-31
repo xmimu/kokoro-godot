@@ -18,7 +18,8 @@ extends Node3D
 ##   G      - play 3 overlapping SFX.Garden loops to show max-within-radius
 ##   T      - schedule two footsteps, then export the trace to user://
 ##   U      - toggle underwater SFX filtering and reverb send
-##   B      - enable KEMAR or the parametric fallback
+##   B      - enable Viking v2 T or the parametric fallback
+##   C      - show the HRTF credits and license
 ##   H      - toggle the synthetic headphone model
 
 const AudioSetup := preload("res://scripts/kokoro_audio_setup.gd")
@@ -123,6 +124,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	var key_event := event as InputEventKey
 	if key_event == null or not key_event.pressed or key_event.echo:
 		return
+	if demo_hud.credits.visible:
+		if key_event.keycode in [KEY_ESCAPE, KEY_C]:
+			demo_hud.credits.hide()
+		return
 	match key_event.keycode:
 		KEY_SPACE:
 			manager.play_event("SFX.Shoot")
@@ -173,9 +178,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			if manager.enable_hrtf(true):
 				headphones = true
 				var rate := int(manager.stats().sample_rate)
-				print("[SPATIAL] ", "MIT KEMAR" if rate in [44100, 48000] else "Parametric", " ", rate)
+				print("[SPATIAL] ", "Viking v2 T" if rate in [44100, 48000] else "Parametric", " ", rate)
 			else:
 				push_warning("Could not enable built-in HRTF, keeping previous mode")
+		KEY_C:
+			demo_hud.show_credits(manager.builtin_hrtf_notice())
 		KEY_U:
 			underwater = not underwater
 			if underwater:

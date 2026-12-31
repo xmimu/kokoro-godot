@@ -90,6 +90,34 @@ fn rows<T>(
         .collect()
 }
 
+#[cfg(all(test, feature = "builtin-hrtf"))]
+#[test]
+fn builtin_hrtf_matches_addon() {
+    let notice = include_str!("../../addons/kokoro/THIRD_PARTY_NOTICES.txt");
+    assert_eq!(
+        notice.replace("\r\n", "\n"),
+        kokoro_hrtf::BUILTIN_NOTICE.replace("\r\n", "\n")
+    );
+    assert!(notice.contains("10.5281/zenodo.4160401"));
+    assert!(notice.contains("https://creativecommons.org/licenses/by/4.0/"));
+    for (rate, taps) in [(44100, 166), (48000, 128)] {
+        let BinauralMode::Hrir(mut bank) = kokoro_hrtf::builtin_mode(rate).unwrap() else {
+            panic!("missing Viking T measurements at {rate} Hz");
+        };
+        assert_eq!(bank.sample_rate(), rate);
+        assert_eq!(bank.directions(), 1513);
+        assert!(bank.measurements().all(|(_, ir)| ir.len() == taps));
+        // The ring index should already have been prepared in builtin_mode.
+        let bytes = bank.resident_bytes();
+        bank.enable_bilinear_interpolation().unwrap();
+        assert_eq!(bank.resident_bytes(), bytes);
+    }
+    assert!(matches!(
+        kokoro_hrtf::builtin_mode(96000).unwrap(),
+        BinauralMode::Parametric
+    ));
+}
+
 #[godot_api(secondary)]
 impl KokoroAudioManager {
     /// Explicit parent selection for mix groups. Existing buses cannot be reparented.
@@ -150,7 +178,21 @@ impl KokoroAudioManager {
             .is_some_and(|c| report("set_binaural", c.set_binaural_with_budget(mode, budget)))
     }
 
-    /// Prepare the embedded KEMAR bank on the main thread, or use the
+    /// Full credits for the bundled measurements, even if the mode is off.
+    /// Returns an empty string when built without the embedded data.
+    #[func]
+    fn builtin_hrtf_notice(&self) -> GString {
+        #[cfg(feature = "builtin-hrtf")]
+        {
+            GString::from(kokoro_hrtf::BUILTIN_NOTICE)
+        }
+        #[cfg(not(feature = "builtin-hrtf"))]
+        {
+            GString::default()
+        }
+    }
+
+    /// Prepare the embedded Viking v2 T bank on the main thread, or use the
     /// parametric model at other rates. False disables all headphone modes.
     #[func]
     fn enable_hrtf(&self, enabled: bool, #[opt(default = 128)] voice_limit: i64) -> bool {

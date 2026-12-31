@@ -3,6 +3,8 @@ extends RefCounted
 const HUD_FONT_SIZE := 26
 
 var label: Label
+var credits: PanelContainer
+var notice: RichTextLabel
 
 func build(parent: Node) -> void:
 	var layer := CanvasLayer.new()
@@ -26,6 +28,31 @@ func build(parent: Node) -> void:
 	label.add_theme_constant_override("outline_size", 6)
 	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	panel.add_child(label)
+	credits = PanelContainer.new()
+	credits.hide()
+	layer.add_child(credits)
+	credits.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	credits.set_anchor(SIDE_LEFT, 0.08, true)
+	credits.set_anchor(SIDE_TOP, 0.08, true)
+	credits.set_anchor(SIDE_RIGHT, 0.92, true)
+	credits.set_anchor(SIDE_BOTTOM, 0.92, true)
+	var background := panel_style.duplicate() as StyleBoxFlat
+	background.bg_color = Color(0.06, 0.07, 0.09, 0.99)
+	credits.add_theme_stylebox_override("panel", background)
+	var column := VBoxContainer.new()
+	credits.add_child(column)
+	notice = RichTextLabel.new()
+	notice.selection_enabled = true
+	notice.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(notice)
+	var close := Button.new()
+	close.text = "Close HRTF credits (C / Esc)"
+	close.pressed.connect(credits.hide)
+	column.add_child(close)
+
+func show_credits(text: String) -> void:
+	notice.text = text if not text.is_empty() else "No HRTF data bundled in this build."
+	credits.show()
 
 func update(
 	stats: Dictionary,
@@ -47,7 +74,7 @@ func update(
 			"on" if bool(object_state.get("actor_a_override", false)) else "off",
 		]
 	label.text = (
-		"Kokoro Audio Demo\nKEMAR HRTF · Gardner & Martin (1995)\n"
+		"Kokoro Audio Demo\nViking v2 T · CC BY 4.0 · C credits\n"
 		+ "Space shoot F spatial M mute L stop\n"
 		+ "R music V virtual X destroy/recreate actor\n"
 		+ "G garden T trace U water H binaural B HRTF\n"

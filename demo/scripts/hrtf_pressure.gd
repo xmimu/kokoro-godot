@@ -3,9 +3,17 @@ extends RefCounted
 ## settings untouched and attenuate the test bus after the Kokoro meters.
 const COUNT := 128
 const FLOOR := 8
-const TARGET := 25
+const DEFAULT_TARGET := 25
 
 func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
+	var target := DEFAULT_TARGET
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--hrtf-target="):
+			var value := arg.trim_prefix("--hrtf-target=")
+			if not value.is_valid_int() or int(value) < 10 or int(value) > 90:
+				return false
+			target = int(value)
+	print("[HRTF] target=", target)
 	var event := AudioEvent.new()
 	event.event_name = "HRTF.Pressure"
 	event.clips = PackedStringArray(["res://audio/pickup.wav"])
@@ -15,7 +23,7 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	event.min_distance = 1.0
 	event.max_distance = 24.0
 	event.max_instances = 0
-	if not manager.add_event(event) or not manager.enable_adaptive_hrtf(FLOOR, COUNT, TARGET):
+	if not manager.add_event(event) or not manager.enable_adaptive_hrtf(FLOOR, COUNT, target):
 		return false
 	var handles: Array[int] = []
 	for i in COUNT:
@@ -50,7 +58,7 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 			var stats := manager.stats()
 			if stats.real_voices != COUNT or stats.paused_voices != COUNT - playing:
 				return false
-			if stats.binaural_target_percent != TARGET or stats.dropped_commands != 0:
+			if stats.binaural_target_percent != target or stats.dropped_commands != 0:
 				return false
 			min_limit = mini(min_limit, stats.binaural_voice_limit)
 			max_limit = maxi(max_limit, stats.binaural_voice_limit)

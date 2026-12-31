@@ -21,14 +21,14 @@ Kokoro 的 Godot 4 GDExtension 适配层已从核心仓库拆分到本仓库（`
 ```toml
 [dependencies]
 godot = { version = "0.5", features = ["api-4-5"] }
-kokoro = { git = "https://github.com/xmimu/kokoro.git", rev = "4d3b9ebd9a332374df8daf29b004fca4a655154a", default-features = false }
-kokoro-hrtf = { git = "https://github.com/xmimu/kokoro.git", rev = "4d3b9ebd9a332374df8daf29b004fca4a655154a" }
+kokoro = { git = "https://github.com/xmimu/kokoro.git", rev = "51fd6b92975a0583f95ebe46edb13541d9979607", default-features = false }
+kokoro-hrtf = { git = "https://github.com/xmimu/kokoro.git", rev = "51fd6b92975a0583f95ebe46edb13541d9979607" }
 ```
 
 - 通过 `kokoro-hrtf` 解析离线编译的双耳 Bank，通过 `kokoro::engine`、`kokoro::dsp`、`kokoro::spatial`、`kokoro::types` 等公开模块访问核心 API。
 - `default-features = false` 关闭默认的 `cpal` 特性；GDExtension 由 Godot 的 `AudioServer` 驱动渲染，不需要 CPAL 后端。
 - 升级时同步修改 `rev`、`Cargo.lock` 和 [兼容矩阵](RELEASING.md)，重新构建插件。
-- 本次联调使用本机核心提交 `4d3b9eb`。远端尚无该提交时，可在包含该提交的核心仓库旁运行以下命令，使用本地 Git 对象填充 Cargo 缓存。配置只在子进程中生效，不修改 Git 全局配置。远程 CI 需要先能获取核心提交。
+- 本次联调使用本机核心提交 `51fd6b9`。远端尚无该提交时，可在包含该提交的核心仓库旁运行以下命令，使用本地 Git 对象填充 Cargo 缓存。配置只在子进程中生效，不修改 Git 全局配置。远程 CI 需要先能获取核心提交。
 
 在 macOS 或 Linux 上，从适配器仓库根目录按当前平台缓存本地核心提交。
 

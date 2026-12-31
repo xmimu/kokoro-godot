@@ -29,6 +29,9 @@ func run(
 	await tree.create_timer(0.4).timeout
 	var stats_music: Dictionary = manager.stats()
 	print("[SMOKE] after music: ", stats_music)
+	if stats_music.binaural_voice_limit != 0:
+		print("[SMOKE] Expected stereo panning on startup")
+		return false
 
 	var shoot_voice: int = manager.play_event("SFX.Shoot")
 	var spatial_voice: int = emitter.play_event("SFX.Spatial")
@@ -356,17 +359,17 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	ok = manager.set_emitter_occlusion_filtered(id, 0, manager.stats().sample_position, 0.2, 1200.0) and ok
 	var instance := manager.post_event(step.event_name, scene.object_demo.actor_a, id)
 	var wet := await _peak_over_window(scene.get_tree(), manager)
+	var parametric_bytes := int(manager.stats().resident_effect_bytes)
 	ok = instance > 0 and wet > 0.0 and ok
 	var points := [{"direction":Vector3.FORWARD, "left":PackedFloat32Array([1.0, 0.0]), "right":PackedFloat32Array([0.0, 0.5])}]
 	ok = not manager.set_hrir(0, points, 32768) and ok
 	ok = manager.set_hrir(manager.stats().sample_rate, points, 32768) and ok
 	var after_switch := await _peak_over_window(scene.get_tree(), manager)
 	ok = after_switch > 0.0 and ok
-	ok = await _check_hrtf_bank(scene.get_tree(), manager) and ok
+	ok = await _check_hrtf_bank(scene.get_tree(), manager, parametric_bytes) and ok
 	ok = manager.set_bus_effect_bypass("Room", 0, true, 5.0) and ok
 	ok = manager.clear_rtpc("Depth") and ok
-	await scene.get_tree().create_timer(0.1).timeout
-	var cleared := float(manager.bus_meter("ProbeOut").get("peak", -1.0))
+	var cleared := await _check_silent_return(scene.get_tree(), manager)
 	ok = cleared == 0.0 and ok
 	ok = manager.stop_instance(instance) and ok
 	manager.destroy_emitter(id)
@@ -384,25 +387,46 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	print("[SMOKE] spatial return peak=", wet, " HRIR=", after_switch, " cleared=", cleared)
 	return ok
 
-func _check_hrtf_bank(tree: SceneTree, manager: KokoroAudioManager) -> bool:
+func _check_hrtf_bank(tree: SceneTree, manager: KokoroAudioManager, parametric_bytes: int) -> bool:
 	var rate := int(manager.stats().sample_rate)
 	var notice := FileAccess.get_file_as_string("res://addons/kokoro/THIRD_PARTY_NOTICES.txt")
-	if not notice.contains("Gardner and K. D. Martin (1995)") or not manager.enable_hrtf(true):
+	if notice.replace("\r\n", "\n") != manager.builtin_hrtf_notice().replace("\r\n", "\n"):
+		print("[SMOKE] Packaged HRTF notice differs from embedded credits")
+		return false
+	for required in ["subj_T.sofa", "10.5281/zenodo.4160401", "10.5281/zenodo.3249252",
+			"https://creativecommons.org/licenses/by/4.0/", "resampled"]:
+		if not notice.contains(required):
+			print("[SMOKE] Missing HRTF credit ", required)
+			return false
+	if not manager.enable_hrtf(true):
 		return false
 	var measured_peak := await _peak_over_window(tree, manager)
 	var measured_bytes := int(manager.stats().resident_effect_bytes)
-	print("[SMOKE] Built-in ", rate, " peak=", measured_peak, " resident=", measured_bytes)
+	var bank_bytes := measured_bytes - parametric_bytes
+	print("[SMOKE] Built-in ", rate, " peak=", measured_peak, " resident=", measured_bytes, " bank=", bank_bytes)
+	if rate in [44100, 48000]:
+		var taps := 166 if rate == 44100 else 128
+		# Compare against the same voice pool without measurements. The bank
+		# must add at least the stereo float samples and the ring index.
+		if bank_bytes <= 1513 * taps * 8:
+			return false
+	elif bank_bytes != 0:
+		return false
 	if manager.enable_hrtf(true, 0) or manager.enable_hrtf(true, 129):
 		return false
 	if not manager.enable_hrtf(true, 32) or await _peak_over_window(tree, manager) <= 0:
 		return false
 	if manager.stats().binaural_voice_limit != 32 or manager.stats().binaural_target_percent != 0:
 		return false
+	if manager.stats().resident_effect_bytes != measured_bytes:
+		return false
 	if not manager.enable_adaptive_hrtf() or await _peak_over_window(tree, manager) <= 0:
 		return false
 	if manager.enable_adaptive_hrtf(9, 8, 50) or manager.enable_adaptive_hrtf(1, 8, 316):
 		return false
 	var adaptive := manager.stats()
+	if adaptive.resident_effect_bytes != measured_bytes:
+		return false
 	if adaptive.binaural_target_percent != 60 or adaptive.binaural_voice_limit not in range(8, 129):
 		return false
 	print("[SMOKE] Adaptive limit=", adaptive.binaural_voice_limit, " render=", adaptive.binaural_render_percent)
@@ -410,8 +434,6 @@ func _check_hrtf_bank(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		return false
 	await tree.create_timer(0.15).timeout
 	if manager.stats().resident_effect_bytes != 0 or manager.stats().binaural_voice_limit != 0:
-		return false
-	if rate in [44100, 48000] and measured_bytes < 710 * 256 * 8:
 		return false
 	var path := "res://audio/axes_%d.khrtf" % rate
 	var mismatch := "res://audio/axes_%d.khrtf" % (44100 if rate == 48000 else 48000)
@@ -436,6 +458,31 @@ func _check_hrtf_bank(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	var retained := resident > nearest_bytes and resident == int(manager.stats().resident_effect_bytes)
 	print("[SMOKE] HRTF ", rate, " nearest=", peak, " bilinear=", before, " rollback=", after, " retained=", retained)
 	return before > 0 and after > 0 and retained
+
+# Dummy can deliver several audio blocks in one batch. Let the send fade
+# and latency buffer drain in audio time, then sample two distinct meters.
+func _check_silent_return(tree: SceneTree, manager: KokoroAudioManager) -> float:
+	var initial := manager.stats()
+	var after := int(initial.sample_position) + ceili(0.1 * float(initial.sample_rate))
+	var deadline := Time.get_ticks_msec() + 1500
+	var samples := 0
+	var last := -1
+	var peak := 0.0
+	while Time.get_ticks_msec() < deadline:
+		await tree.process_frame
+		var stats := manager.stats()
+		if stats.sample_position < after or stats.block_number == last:
+			continue
+		last = stats.block_number
+		var value := float(manager.bus_meter("ProbeOut").get("peak", -1.0))
+		if not is_finite(value) or value < 0.0:
+			return -1.0
+		peak = maxf(peak, value)
+		samples += 1
+		if samples == 2:
+			return peak
+	print("[SMOKE] Timed out waiting for fresh ProbeOut meters")
+	return -1.0
 
 # Footsteps have a quiet tail. Check a window of fresh audio blocks rather
 # than sampling one arbitrary block at the end of the loop.

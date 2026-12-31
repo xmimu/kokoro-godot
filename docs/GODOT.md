@@ -72,6 +72,7 @@ cargo build --release -p kokoro-godot
 1. 动态库放入 `res://addons/kokoro/bin/`（或在 `.gdextension` 中改成实际路径）
 2. 复制 `addons/kokoro/kokoro.gdextension` 到工程的 `addons/kokoro/` 目录（按需修改平台路径）
 3. 创建 Autoload 脚本（见下）
+4. 默认构建含 [Viking v2 T](#内置-viking-v2-t) 数据。保留 `addons/kokoro/THIRD_PARTY_NOTICES.txt`，并在产品中显示完整署名
 
 `kokoro.gdextension` 内容：
 
@@ -427,7 +428,8 @@ func _on_shoot() -> void:
 | `T` | 两个角色都存在时，清空旧通知，预约同帧脚步。B 在选片时临时使用 `Surface=Sand`，随后恢复 Wood。HUD 显示 B 的拒绝原因，控制台打印导出行数和文件路径 |
 | `U` | 切换 `Depth`，同时驱动 SFX 低通和 Reverb Send。按 `Space` 或 `F` 试听 |
 | `H` | 切换内置参数双耳模型，按 `F` 试听移动声源；非空间背景音乐保持原声道 |
-| `B` | 启用内置 KEMAR（44.1 / 48 kHz）或参数化双耳（其他采样率），按 `H` 关闭 |
+| `B` | 启用内置 Viking v2 T（44.1 / 48 kHz）或参数化双耳（其他采样率），按 `H` 关闭 |
+| `C` | 查看可滚动、可复制的 HRTF 署名、来源和许可 |
 
 ### 自动化冒烟测试
 
@@ -634,9 +636,15 @@ AudioManager.set_hrir(AudioManager.stats().sample_rate, points, 32768)
 
 方向为监听局部坐标（+X 右、+Y 上、−Z 前）。1–2048 个不同方向，每耳 1–256 个抽头，左右等长，系数绝对值之和每耳最多 16。预算按真实槽上限 × 最长响应计，替换期间保留旧核上限。新旧卷积池暂时共用 Voice 效果内存预算，关闭后暂停中的声音可能推迟回收。`stats().resident_effect_bytes` 可观察变化。
 
-### 内置 KEMAR
+### 内置 Viking v2 T
 
-默认插件包含 MIT KEMAR Normal Pinna 的 710 个方向，每耳 256 个抽头。引擎启动时双耳关闭。主线程在需要切换时调用一次，避免逐帧重复建库。
+默认插件嵌入 [The Viking HRTF dataset v2](https://zenodo.org/records/4160401) 的 T 号测量，采用 KEMAR 假人和大号标准耳廓复制品。1,513 个方向覆盖 −45° 到 +90°，仰角间隔 5°。引擎启动时仍为普通声像。主线程在需要切换时调用一次，避免逐帧重复建库。
+
+| 实际混音采样率 | 启用后使用的模型 | 每耳抽头 | 重采样额外公共延迟 |
+|---|---|---:|---:|
+| 44.1 kHz | Viking v2 T，时间对齐双线性插值 | 166 | 24 帧 |
+| 48 kHz | Viking v2 T，时间对齐双线性插值 | 128 | 0 帧 |
+| 其他 | 参数化双耳 | — | — |
 
 ```gdscript
 if not AudioManager.enable_hrtf(true):
@@ -646,7 +654,11 @@ if not AudioManager.enable_hrtf(true):
 
 44.1 / 48 kHz 使用时间对齐双线性插值，其他采样率用参数化双耳。默认预算 32768 抽头对，支持最多 128 个真实声部。可选第二个参数限制同时使用双耳的定位声部，例如 `AudioManager.enable_hrtf(true, 32)`。范围为 1–128，默认 128。超出上限时优先保留高优先级声部，同优先级按物理槽顺序分配，其余声部继续以普通立体声播放。名额释放后自动恢复，切换时有 5 ms 渐变。尾音和渐变期间的瞬时工作量可能超过该上限。上限不改变池内存或抽头预算。命令提交失败返回 false，保留原设置。使用 `cargo build --locked --release --no-default-features` 可裁剪两份内置数据，此时启用返回 false，外部 Bank 与参数化接口仍可用。
 
-数据已嵌入动态库，游戏无需额外的 SOFA、Python 或 KEMAR 文件。发行时将[作者与论文引用](../addons/kokoro/THIRD_PARTY_NOTICES.txt)加入用户可见的第三方声明。若从 PCK 展示原文，将 `addons/kokoro/THIRD_PARTY_NOTICES.txt` 加入非资源导出过滤器。Demo 已配置并在冒烟测试中检查该文件。
+游戏无需安装 Python 或另外加载 SOFA、`.khrtf`。Viking 数据适用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，允许商业分发和改编。分发含数据的插件或游戏时，即使未打开双耳开关，也要保留[作者、两项引用、许可链接和变更说明](../addons/kokoro/THIRD_PARTY_NOTICES.txt)。后续加工请补充变更记录。不要附加限制许可所授权用途的条款或技术措施。详见[许可正文](https://creativecommons.org/licenses/by/4.0/legalcode.en)。
+
+可以在产品的第三方声明页显示 `AudioManager.builtin_hrtf_notice()` 返回的完整文本。它直接来自动态库，无需先启用 HRTF。裁剪内置数据时返回空字符串。Demo 按 `C` 可查看和复制。若直接从 PCK 读取署名文件，将 `addons/kokoro/THIRD_PARTY_NOTICES.txt` 加入非资源导出过滤器。Demo 已配置这项过滤器，冒烟测试会逐字核对 PCK 与动态库中的署名，忽略 CRLF 和 LF 差异。
+
+运行 `cargo test --release --locked` 会验证两档内置测量的方向数、全部核长、插值索引、96 kHz 参数化回退和插件目录的署名。Demo 的 `--smoke-test` 还会核对启动时双耳关闭，开启实测库后相对参数化模式增加的驻留内存足以容纳全部双耳脉冲，切到 32 路和自适应模式时占用不变，关闭后回收。其他采样率检查参数化模式的内存占用不变。
 
 ### 按负载调整双耳声部
 
@@ -671,11 +683,14 @@ print(s.binaural_voice_limit, s.binaural_target_percent, s.binaural_render_perce
 | `binaural_target_percent` | 配置的百分比，固定上限与关闭时为 0 |
 | `binaural_render_percent` | 最近完整测量窗的渲染耗时占比，100 表示占满音频周期。未完成窗口、固定上限或关闭时为 0 |
 
-运行以下命令可在 Demo 中检查 128 路运动、暂停至 8 路、再恢复 128 路，每段 3 秒。探针设 25% 目标，只调整 Demo 进程内 Godot 总线的音量。检查活动与暂停声部、丢命令、丢通知、每段主总线信号和关闭回收。`sampled_render_p95_pct` 是主线程抽样的窗口负载 p95。不同机器的上限轨迹可能不同，测试不要求特定降档次数。
+运行以下命令可在 Demo 中检查 128 路运动、暂停至 8 路、再恢复 128 路，每段 3 秒。压力探针默认设 25% 目标，用 `--hrtf-target=60` 复测自适应接口的默认预算。目标范围 10–90。探针只调整 Demo 进程内 Godot 总线的音量。检查活动与暂停声部、丢命令、丢通知、每段主总线信号和关闭回收。`sampled_render_p95_pct` 是主线程抽样的窗口负载 p95。不同机器的上限轨迹可能不同，测试不要求特定降档次数。
 
 ```sh
 godot --headless --path demo --quit-after 2800 -- --hrtf-pressure
+godot --display-driver headless --audio-driver CoreAudio --path demo --quit-after 2800 -- --hrtf-pressure --hrtf-target=60
 ```
+
+[本机导出包复测](RELEASING.md#viking-t-本机复测)记录两档预算、两种驱动下的名额变化和抽样耗时。
 
 ### 加载编译后的双耳 Bank
 

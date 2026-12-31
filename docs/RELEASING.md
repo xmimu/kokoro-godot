@@ -13,6 +13,7 @@
 | 0.6.2 内置 KEMAR | 核心 commit `4a76cbcea1dac2eff5f2668b7a2dc986617cc669` | macOS arm64 Godot 4.7.2 导出包在 Dummy 44.1 kHz 和 CoreAudio 48 kHz 通过。PCK 可读取署名，启用后效果驻留 2,262,528 字节，关闭后回收。仅短时冒烟测试 |
 | 0.6.2 双耳声部上限 | 核心 commit `b7fb5c48f479f5c34cc77af597b4742444cc954a` | macOS arm64 Godot 4.7.2 导出包在 Dummy 44.1 kHz、CoreAudio 48 kHz 通过。覆盖默认启用、32 路上限切换、非法值拒绝、署名和关闭回收。启用后效果驻留 2,263,552 字节。128 路负载数据来自核心离线测试 |
 | 0.6.2 自适应双耳 | 核心 commit `4d3b9ebd9a332374df8daf29b004fca4a655154a` | macOS arm64 Godot 4.7.2 导出包通过 Dummy 44.1 kHz、CoreAudio 48 kHz 的冒烟与 128 路运动压力测试。覆盖固定、自适应、非法替换、署名和关闭回收，见[本机复测](#自适应双耳本机复测) |
+| 0.6.2 内置 Viking T | 核心 commit `51fd6b92975a0583f95ebe46edb13541d9979607` | macOS arm64 Godot 4.7.2。插件 ZIP 解包、两种驱动导出冒烟和两档预算下的 128 路运动测试通过，见[Viking T 本机复测](#viking-t-本机复测) |
 
 - 适配器包版本仍为 `0.3.0`，与核心发布独立。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
 - `7e55d82` 集成时的 Windows Release DLL SHA-256 为 `960abe2535630f5a8d8ff9ad25725755ceeead057e7bc36c45b9209e84665a41`。当时已对本地 ZIP 解包复测。
@@ -50,11 +51,33 @@ addons/kokoro/
     └── kokoro_godot.dll        # Windows
 ```
 
-- 动态库由目标平台分别构建；macOS 分发建议合并为 universal 二进制并按需签名/公证。
+- 动态库由目标平台分别构建。macOS 分发建议合并为 universal 二进制并按需签名和公证。
+- 默认动态库包含 [Viking v2 T](GODOT.md#内置-viking-v2-t)。构建脚本在同步前检查数据集 DOI 和许可链接。保留 `THIRD_PARTY_NOTICES.txt`，将其内容加入产品第三方声明，或通过 `AudioManager.builtin_hrtf_notice()` 展示相同内容。导出 Demo 后运行 `-- --smoke-test` 核对 PCK 中的文件，按 `C` 可查看全文。
 - 打 tag（如 `v0.3.0`）时附上 checksums，并在干净临时工程里用发布包执行一次 `--import` 与 `--smoke-test`。
 - 面向 Godot Asset Library 发布时，将 `addons/kokoro/` 作为 zip 的根目录结构打包。
 
+## Viking T 本机复测
+
+Apple M5 Pro，macOS arm64，Godot 4.7.2，Rust 1.98.0。使用本机核心 Git 提交构建。适配器 Release 四项测试、严格 Clippy、格式检查及关闭默认特性的编译检查通过。使用 Bash 打包，未运行 Windows PowerShell 脚本。本次 ZIP 仅含 macOS arm64 动态库，未公证。
+
+- 动态库 SHA-256 为 `1adbcc9b8ba218a19151f2f1f4ac7dbbbd234058388fd5d47f29c4f3656a987c`。插件与 Demo 副本一致。
+- 已将 ZIP 解包到新 Demo，预写扩展清单，导入和 Dummy 冒烟通过。无窗口模式下以 960×540 视口核验署名面板可见，正文区域为 766×390，内容与内置声明相同。导出 PCK 内有完整的 `THIRD_PARTY_NOTICES.txt`。
+- 导出包两种驱动均通过启动普通声像、实测库切换、固定名额、自适应、外部最近邻与插值、非法替换保留原库、关闭回收。相对同槽数参数模型，实测库新增常驻内存为 2,300,480 / 1,840,528 字节。清除发送后按渲染帧等待至少 100 ms，要求两次不同音频块的返回峰值均为零。
+
+[压力探针](GODOT.md#按负载调整双耳声部)使用 8–128 个双耳名额，分别测自适应接口默认的 60% 和主动施压的 25%。按 128 路运动、暂停至 8 路、恢复至 128 路排列，每阶段 3 秒。以下名额表示下一块的上限。
+
+| 驱动与采样率 | 目标 | 各阶段末名额 | 主线程抽样的窗口负载 p95 |
+|---|---:|---:|---:|
+| Dummy 44.1 kHz | 60% | 128 / 128 / 128 | 34.2% / 6.6% / 34.0% |
+| CoreAudio 48 kHz | 60% | 128 / 128 / 128 | 35.1% / 8.6% / 34.8% |
+| Dummy 44.1 kHz | 25% | 40 / 75 / 31 | 21.0% / 4.2% / 21.0% |
+| CoreAudio 48 kHz | 25% | 8 / 20 / 8 | 29.0% / 8.5% / 28.5% |
+
+四次实测每阶段都有信号，活动与暂停声部数正确，未丢命令和通知，关闭后回收。CoreAudio 设为 25% 时已降到下限，运动阶段 p95 仍超过目标。声部上限只控制双耳卷积数量，其余声部仍以普通声像混音。抽样值不覆盖所有回调，不能用来判断最坏实时耗时。
+
 ## 自适应双耳本机复测
+
+本节保留核心 `4d3b9eb` 的 MIT KEMAR 历史数据。
 
 在 Apple M5 Pro、macOS 27.2.1、Rust 1.98.0 上使用本地 Git 核心提交构建 Release。三项适配器测试、严格 Clippy、格式检查、裁剪内置数据的构建均通过。将包含 MIT KEMAR 及署名的 arm64 插件 ZIP 解压到新的 Demo 副本，预写扩展清单，导入及 Dummy 冒烟通过。动态库 SHA-256 为 `3c1150dfa9e60d750ffefcc633a59b3fa3e35640f6ef4906dcb17f2509f9a756`。这是本地验证包，未构建通用二进制或公证。
 
