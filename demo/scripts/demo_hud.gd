@@ -1,108 +1,210 @@
-extends RefCounted
+extends Control
+## Navigation is common to the launcher and to scenes run directly from the editor.
 
-const HUD_FONT_SIZE := 26
+signal action(key: Key)
 
-var label: Label
-var credits: PanelContainer
-var notice: RichTextLabel
+const MENU := "res://main.tscn"
+const SCENES := [
+	{"id": "playback", "title": "播放与流式音乐", "detail": "随机音效、循环播放、总线静音", "color": Color("6ce5c5"), "tab": "播放"},
+	{"id": "spatial", "title": "空间定位", "detail": "移动声源、双耳模型、HRTF", "color": Color("82c9ff"), "tab": "空间"},
+	{"id": "objects", "title": "对象与实例", "detail": "脚步材质、参数覆盖、播放追踪", "color": Color("ffa983"), "tab": "对象"},
+	{"id": "mix", "title": "动态混音", "detail": "水下效果、侧链压缩、闪避", "color": Color("bdabff"), "tab": "混音"},
+	{"id": "propagation", "title": "遮挡与透射", "detail": "五射线检测、三频段材质", "color": Color("f4cd77"), "tab": "遮挡"},
+	{"id": "voices", "title": "声部管理", "detail": "虚拟声部、分组与半径限制", "color": Color("ee99ca"), "tab": "声部"},
+]
+const BG := Color("0c111c")
+const PANEL := Color("172132")
+const LINE := Color("2b394e")
+const WHITE := Color("f1f6ff")
+const SUB := Color("a7b8cf")
+const MINT := Color("6ce5c5")
+var scene_index := -1
+var status: Label
+var stats: Label
+var credits: ColorRect
+var accent := MINT
+var buttons := {}
+var switching := false
 
-func build(parent: Node) -> void:
-	var layer := CanvasLayer.new()
-	parent.add_child(layer)
-	var panel := PanelContainer.new()
-	panel.position = Vector2(16, 16)
-	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var panel_style := StyleBoxFlat.new()
-	panel_style.bg_color = Color(0.0, 0.0, 0.0, 0.55)
-	panel_style.set_corner_radius_all(10)
-	panel_style.content_margin_left = 20
-	panel_style.content_margin_right = 20
-	panel_style.content_margin_top = 14
-	panel_style.content_margin_bottom = 14
-	panel.add_theme_stylebox_override("panel", panel_style)
-	layer.add_child(panel)
-	label = Label.new()
-	label.add_theme_font_size_override("font_size", HUD_FONT_SIZE)
-	label.add_theme_color_override("font_color", Color.WHITE)
-	label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.9))
-	label.add_theme_constant_override("outline_size", 6)
-	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	panel.add_child(label)
-	credits = PanelContainer.new()
-	credits.hide()
-	layer.add_child(credits)
-	credits.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	credits.set_anchor(SIDE_LEFT, 0.08, true)
-	credits.set_anchor(SIDE_TOP, 0.08, true)
-	credits.set_anchor(SIDE_RIGHT, 0.92, true)
-	credits.set_anchor(SIDE_BOTTOM, 0.92, true)
-	var background := panel_style.duplicate() as StyleBoxFlat
-	background.bg_color = Color(0.06, 0.07, 0.09, 0.99)
-	credits.add_theme_stylebox_override("panel", background)
-	var column := VBoxContainer.new()
-	credits.add_child(column)
-	notice = RichTextLabel.new()
-	notice.selection_enabled = true
-	notice.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	column.add_child(notice)
-	var close := Button.new()
-	close.text = "Close HRTF credits (C / Esc)"
-	close.pressed.connect(credits.hide)
-	column.add_child(close)
+static func path(index: int) -> String:
+	return "res://scenes/%s.tscn" % SCENES[index].id if index >= 0 else MENU
 
-func show_credits(text: String) -> void:
-	notice.text = text if not text.is_empty() else "No HRTF data bundled in this build."
+func build(scene_path: String) -> void:
+	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	mouse_filter = MOUSE_FILTER_IGNORE
+	if DisplayServer.get_name() != "headless":
+		var font := SystemFont.new()
+		font.font_names = PackedStringArray(["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "WenQuanYi Micro Hei", "sans-serif"])
+		theme = Theme.new()
+		theme.default_font = font
+	for i in SCENES.size():
+		if scene_path == path(i):
+			scene_index = i
+			accent = SCENES[i].color
+	if scene_index < 0:
+		_build_menu()
+	else:
+		_build_header()
+	_block(self, Rect2(0, 492, 960, 48), BG)
+	_block(self, Rect2(0, 492, 960, 1), LINE)
+	if scene_index < 0:
+		_label(self, "测试中按 F1 – F6 切换场景，按 Esc 返回菜单", Rect2(32, 493, 580, 46), 14, SUB)
+	else:
+		stats = _label(self, "", Rect2(32, 493, 605, 46), 14, SUB)
+	_button(self, "C    Viking v2 T  ·  CC BY 4.0  署名", Rect2(650, 500, 278, 32), _show_credits, 14)
+
+func _build_menu() -> void:
+	_block(self, Rect2(0, 0, 960, 540), BG)
+	var output := "%s    /    %d Hz" % [AudioServer.get_driver_name(), AudioServer.get_mix_rate()]
+	_label(self, output, Rect2(620, 15, 308, 42), 14, SUB).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var mark := preload("res://scripts/scene_icon.gd").new()
+	mark.position = Vector2(32, 22)
+	add_child(mark)
+	_label(self, "KOKORO     /     AUDIO LAB", Rect2(78, 23, 424, 32), 16, MINT)
+	_label(self, "选择测试场景", Rect2(32, 62, 480, 52), 32)
+	_label(self, "点击卡片或按数字键  1 – 6", Rect2(620, 73, 308, 38), 16, SUB).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	for i in SCENES.size():
+		var entry: Dictionary = SCENES[i]
+		var color: Color = entry.color
+		var rect := Rect2(32 + (i % 3) * 304, 136 + (i / 3) * 174, 288, 158)
+		var card := _button(self, "", rect, _switch.bind(i), 16, color)
+		card.name = entry.id
+		var icon := preload("res://scripts/scene_icon.gd").new()
+		icon.kind = i
+		icon.tint = color
+		icon.position = Vector2(22, 19)
+		card.add_child(icon)
+		_label(card, "0%d" % (i + 1), Rect2(236, 18, 36, 32), 18, color)
+		_label(card, entry.title, Rect2(22, 68, 250, 40), 23)
+		_label(card, entry.detail, Rect2(22, 108, 260, 30), 15, SUB)
+
+func _build_header() -> void:
+	_block(self, Rect2(0, 0, 960, 74), BG)
+	_button(self, "Esc    返回菜单", Rect2(32, 18, 144, 38), _switch.bind(-1))
+	_label(self, SCENES[scene_index].title, Rect2(196, 13, 190, 48), 23, accent)
+	for i in SCENES.size():
+		var title := "F%d  %s" % [i + 1, SCENES[i].tab]
+		var tab := _button(self, title, Rect2(394 + i * 90, 18, 84, 38), _switch.bind(i), 14, SCENES[i].color)
+		tab.tooltip_text = SCENES[i].title
+		if i == scene_index:
+			tab.add_theme_stylebox_override("normal", _style(accent.darkened(0.74), accent))
+			tab.add_theme_color_override("font_color", accent)
+	_block(self, Rect2(0, 314, 960, 178), BG)
+	status = _label(self, "", Rect2(32, 317, 896, 62), 16)
+
+func configure(hint: String, keys: Dictionary) -> void:
+	_block(self, Rect2(0, 74, 960, 40), Color("111a29"))
+	_label(self, hint, Rect2(32, 74, 896, 40), 16, SUB)
+	keys[KEY_L] = "全部停止"
+	var columns := keys.size() if keys.size() <= 5 else ceili(keys.size() / 2.0)
+	var width := 906.0 / columns
+	var i := 0
+	for key: Key in keys:
+		var label := "Space" if key == KEY_SPACE else OS.get_keycode_string(key)
+		var y := 407 if columns == keys.size() else 384 + 49 * (i / columns)
+		var rect := Rect2(32 + (i % columns) * width, y, width - 10, 40)
+		var button := _button(self, label + "   " + keys[key], rect, action.emit.bind(key), 15, accent)
+		buttons[key] = button
+		i += 1
+
+func refresh(summary: String, values: Dictionary) -> void:
+	status.text = summary
+	stats.text = "%d Hz      实声 %d     虚拟 %d     播放 %d     抢占 %d      峰值 %.2f      %.1f s" % [
+		values.get("sample_rate", 0), values.get("real_voices", 0), values.get("virtual_voices", 0),
+		values.get("total_plays", 0), values.get("stolen_voices", 0),
+		values.get("master_peak", 0.0), values.get("audio_time_seconds", 0.0)]
+
+func _input(event: InputEvent) -> void:
+	if not event is InputEventKey or not event.pressed or event.echo or event.is_command_or_control_pressed() or event.alt_pressed:
+		return
+	var key: Key = event.keycode
+	if is_instance_valid(credits) and credits.visible:
+		if key in [KEY_C, KEY_ESCAPE]:
+			credits.hide()
+		else:
+			return
+	elif key == KEY_C:
+		_show_credits()
+	elif key >= KEY_F1 and key < KEY_F1 + SCENES.size():
+		_switch(key - KEY_F1)
+	elif scene_index < 0 and key >= KEY_1 and key < KEY_1 + SCENES.size():
+		_switch(key - KEY_1)
+	elif scene_index >= 0 and key == KEY_ESCAPE:
+		_switch(-1)
+	elif buttons.has(key):
+		action.emit(key)
+	else:
+		return
+	get_viewport().set_input_as_handled()
+
+func _switch(index: int) -> void:
+	if switching or index == scene_index:
+		return
+	switching = true
+	# Let Godot finish dispatching this input before removing its recipient.
+	_open_scene.call_deferred(index)
+
+func _open_scene(index: int) -> void:
+	if get_tree().change_scene_to_file(path(index)) != OK:
+		switching = false
+		push_error("Failed to open " + path(index))
+
+func _show_credits() -> void:
+	if not is_instance_valid(credits):
+		credits = _block(self, Rect2(0, 0, 960, 540), Color("0c111cfb"))
+		credits.mouse_filter = MOUSE_FILTER_STOP
+		var notice := RichTextLabel.new()
+		notice.position = Vector2(48, 32)
+		notice.size = Vector2(864, 410)
+		notice.selection_enabled = true
+		var text := AudioManager.builtin_hrtf_notice()
+		notice.text = text if not text.is_empty() else "本构建未包含 HRTF 数据。"
+		credits.add_child(notice)
+		_button(credits, "C  /  Esc      关闭署名", Rect2(361, 464, 238, 44), credits.hide)
 	credits.show()
+	move_child(credits, -1)
 
-func update(
-	stats: Dictionary,
-	object_state: Dictionary,
-	instance_status: String,
-	music_muted: bool,
-	music_virtual: bool
-) -> void:
-	var actor_a_line := "Actor A: destroyed"
-	var actor_a_flags := "  loop off  override off"
-	if bool(object_state.get("actor_a_alive", false)):
-		actor_a_line = "Actor A: %s  speed %.2f  bias %d" % [
-			str(object_state.get("actor_a_surface", "Metal")),
-			float(object_state.get("actor_a_speed", 0.0)),
-			int(object_state.get("actor_a_bias", 0)),
-		]
-		actor_a_flags = "  loop %s  override %s" % [
-			"on" if bool(object_state.get("actor_a_loop", false)) else "off",
-			"on" if bool(object_state.get("actor_a_override", false)) else "off",
-		]
-	label.text = (
-		"Kokoro Audio Demo\nViking v2 T · CC BY 4.0 · C credits\n"
-		+ "Space shoot F spatial M mute L stop\n"
-		+ "R music V virtual X destroy/recreate actor\n"
-		+ "G garden T trace U water H binaural B HRTF\n"
-		+ "1 A step 2 B step 3 surface 4 speed\n"
-		+ "5 loop 6 override 7 clear 8 importance\n"
-		+ actor_a_line + "\n"
-		+ actor_a_flags + "\n"
-		+ "Actor B: %s  speed %.2f  bias %d\n"
-		+ "Last instance: %s\n"
-		+ "Voices %d (peak %d)  Real %d Virtual %d  Plays %d  Stolen %d\n"
-		+ "Virtualize %d Realize %d  Radius checks %d deferred %d\n"
-		+ "Audio %.2fs  Peak %.2f  Music %s"
-	) % [
-		str(object_state.get("actor_b_surface", "Wood")),
-		float(object_state.get("actor_b_speed", 0.0)),
-		int(object_state.get("actor_b_bias", 0)),
-		instance_status,
-		stats.get("active_voices", 0),
-		stats.get("peak_voices", 0),
-		stats.get("real_voices", 0),
-		stats.get("virtual_voices", 0),
-		stats.get("total_plays", 0),
-		stats.get("stolen_voices", 0),
-		stats.get("virtualizations", 0),
-		stats.get("realizations", 0),
-		stats.get("radius_checks", 0),
-		stats.get("radius_deferred", 0),
-		stats.get("audio_time_seconds", 0.0),
-		stats.get("master_peak", 0.0),
-		"virtualized" if music_virtual else ("muted" if music_muted else "on"),
-	]
+func _label(parent: Control, text: String, rect: Rect2, pixels: int, color := WHITE) -> Label:
+	var label := Label.new()
+	label.text = text
+	label.position = rect.position
+	label.size = rect.size
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.mouse_filter = MOUSE_FILTER_IGNORE
+	label.add_theme_font_size_override("font_size", pixels)
+	label.add_theme_color_override("font_color", color)
+	parent.add_child(label)
+	return label
+
+func _block(parent: Control, rect: Rect2, color: Color) -> ColorRect:
+	var block := ColorRect.new()
+	block.position = rect.position
+	block.size = rect.size
+	block.color = color
+	block.mouse_filter = MOUSE_FILTER_IGNORE
+	parent.add_child(block)
+	return block
+
+func _style(color: Color, border: Color) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = color
+	style.set_corner_radius_all(9)
+	style.set_border_width_all(1)
+	style.border_color = border
+	return style
+
+func _button(parent: Control, title: String, rect: Rect2, callback: Callable, pixels := 16, color := MINT) -> Button:
+	var button := Button.new()
+	button.text = title
+	button.position = rect.position
+	button.size = rect.size
+	button.focus_mode = FOCUS_NONE
+	button.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	button.add_theme_font_size_override("font_size", pixels)
+	button.add_theme_color_override("font_color", WHITE)
+	button.add_theme_stylebox_override("normal", _style(PANEL, LINE))
+	button.add_theme_stylebox_override("hover", _style(PANEL.lightened(0.06), color))
+	button.add_theme_stylebox_override("pressed", _style(color.darkened(0.65), color))
+	button.pressed.connect(callback)
+	parent.add_child(button)
+	return button

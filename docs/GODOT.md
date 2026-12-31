@@ -31,7 +31,7 @@ foreach ($driver in 'Dummy', 'WASAPI') {
 }
 ```
 
-验收同时检查日志中存在 `[SMOKE] RESULT: PASS` 和退出码 0；`--quit-after` 仅用于限制异常运行时长。可选参数 `--expect-audio-driver=` 与 `AudioServer.get_driver_name()` 比对，避免驱动回退造成误判。仅在 `--smoke-test` 模式下将 Godot 输出总线设为 −60 dB，Kokoro 的 Master 电平在该衰减之前读取。正常 Demo 和系统音量不受影响。
+验收同时检查日志中存在 `[SMOKE] RESULT: PASS` 和退出码 0；`--quit-after` 仅用于限制异常运行时长。可选参数 `--expect-audio-driver=` 与 `AudioServer.get_driver_name()` 比对，避免驱动回退造成误判。`--smoke-test` 和 `--scene-test` 将 Godot 输出总线设为 −60 dB，Kokoro 的 Master 电平在该衰减之前读取。正常 Demo 和系统音量不受影响。
 
 ---
 
@@ -116,6 +116,8 @@ Autoload 名称必须是 `AudioManager`（`KokoroAudioEmitter3D` / `KokoroAudioL
 2. 创建 Kokoro Engine（默认 128 Voice、64 Bus、256 Emitter、1024 命令队列）；
 3. 创建 `MiddlewareAudioStream` + 一个内部 `AudioStreamPlayer` 子节点并开始播放；
 4. 加载导出的 `events` / `banks`（见第 5 节）。
+
+需要在同一进程中隔离测试时，可在旧场景的发声节点全部退出后调用 `AudioManager.shutdown()`。在下一批发声节点进入树之前调用 `AudioManager.start() -> bool`。管理器必须已在树中，运行中重复调用会保持当前状态。新引擎只重新加载导出的资源，运行时注册的事件、效果、对象和调度需要重新建立。请丢弃旧句柄，新引擎可能复用相同的数值。普通游戏若需跨场景续播，保持 Autoload 运行即可。
 
 ---
 
@@ -255,7 +257,7 @@ var stats: Dictionary = manager.stats()
 # resident_effect_bytes / paused_voices / draining_voices / preparing_streams
 ```
 
-Demo 通过 `demo/demo_audio_manager.gd` 在 Autoload `_enter_tree()` 中启用 Voice 管理（`max_logical_voices=256`，组 7 `max_real=2 / radius=8 / max_within_radius=2`），插件本身的默认仍为关闭。Demo 中 `V` 切换音乐循环的强制虚拟化/恢复，`G` 在半径邻域内播放 3 条 `SFX.Garden` 观察组与半径限制；HUD 与 `smoke_test.gd` 覆盖配置查询、诊断字段、虚拟/恢复与半径组。
+Demo 通过 `demo/demo_audio_manager.gd` 在 Autoload `_enter_tree()` 中启用 Voice 管理（`max_logical_voices=256`，组 7 `max_real=2 / radius=8 / max_within_radius=2`），插件本身的默认仍为关闭。Demo 的 `F6` 声部管理场景中，`V` 切换音乐循环的强制虚拟化/恢复，`G` 在半径邻域内播放 3 条 `SFX.Garden` 观察组与半径限制；HUD 与 `smoke_test.gd` 覆盖配置查询、诊断字段、虚拟/恢复与半径组。
 
 
 #### 播放控制
@@ -391,48 +393,37 @@ func _on_shoot() -> void:
 # Godot 4.5+ 打开 demo/project.godot
 ```
 
-脚本按职责拆分：
+### 选择测试场景
 
-- `main.gd`：场景节点接线、输入分发、移动 Emitter 与逐帧刷新；
-- `scripts/kokoro_audio_setup.gd`：Kokoro 引擎集成配置（事件定义、总线效果、全局 Switch/RTPC）；
-- `scripts/object_demo.gd`：两个 Audio Object 的状态与操作（Switch/RTPC/importance、实例覆盖、循环实例与销毁重建）；
-- `scripts/demo_hud.gd`：HUD 面板构建与状态文本格式化；
-- `scripts/smoke_test.gd`：`--smoke-test` 自动验收逻辑。
+运行 `godot --path demo` 进入 [主菜单](../demo/main.tscn)。菜单静音。点击卡片或按数字键 `1–6` 进入对应功能。测试中点击顶部标签或按 `F1–F6` 可直接切换，`Esc` 返回主菜单。使用媒体键的键盘可能需要同时按住 Fn。所有操作都有可点击的按钮。
 
-初始化流程：
+| 菜单键 / 快捷键 | 独立场景 | 操作 |
+| --- | --- | --- |
+| 1 / F1 | [播放与流式音乐](../demo/scenes/playback.tscn) | `R` 播放或从头重播流式循环，`Space` 播放随机音效，`M` 静音或恢复音乐总线，`E` 切换自动增益 |
+| 2 / F2 | [空间定位](../demo/scenes/spatial.tscn) | `F` 单次、`R` 连续试听，`P` 暂停或恢复移动。`B` 启用 Viking v2 T（44.1 / 48 kHz，其他采样率回退到参数模型），`H` 关闭双耳或开启参数模型 |
+| 3 / F3 | [对象与实例](../demo/scenes/objects.tscn) | `1` / `2` 播放 A / B 脚步，`3` 换 A 的材质，`4` 调速度，`5` 开关循环，`6` 切换实例覆盖，`7` 清除覆盖，`8` 改重要性，`X` 销毁或重建 A，`T` 导出同帧脚步追踪 |
+| 4 / F4 | [动态混音](../demo/scenes/mix.tscn) | `R` 播放音乐，`Space` 触发音效，`D` 切换闪避、压缩、旁路，`P` 切换峰值或 RMS 检测，`U` 设置或清除水下参数 `Depth` |
+| 5 / F5 | [遮挡与透射](../demo/scenes/propagation.tscn) | `R` 循环、`F` 单次试听，`W` 开合挡板，`M` 更换示例材质。每个物理帧用五条射线检测，显示命中数和低中高频透射率。系数只作演示 |
+| 6 / F6 | [声部管理](../demo/scenes/voices.tscn) | `R` 播放音乐，`V` 强制虚拟化或恢复，`G` 开关三个相邻的 Garden 循环，观察半径限制和实声数 |
 
-- `main.gd`：调用 `scripts/kokoro_audio_setup.gd` 注册事件与总线配置；从 `main.tscn` 获取 `Camera3D`、`Sun`、`MovingEmitter`、`ActorA`、`ActorB`，挂载 `KokoroAudioListener3D` 与各个 `KokoroAudioEmitter3D`；创建两个 Audio Object 并交给 `scripts/object_demo.gd` 管理；构建 HUD 并启动 Music 循环；
-- `scripts/kokoro_audio_setup.gd`：用 GDScript 创建 `Music.Loop`、`SFX.Shoot`（2 个 Clip 随机）、`SFX.Footstep`（按 `Surface` Switch 选片、`Speed` RTPC 驱动增益）、`SFX.Spatial`、`SFX.ActorLoop`（对象循环实例，`Speed` RTPC 驱动音高）五个事件并 `add_event`；给 Master 加 Limiter + Compressor、新建 `Reverb` Return Bus 并添加 Reverb、SFX 经 `set_bus_send` 发送到 Reverb、SFX 加 Lowpass、Music 加 Delay + Chorus，并演示运行时 `set_bus_effect_param`；给 Music 事件配置 RTPC 绑定 `MusicEnergy` → Gain 并启用 `streaming = true`；设置全局 `Surface=Metal`、`Speed=0.2` 作为对象参数回退层；
-- `main.tscn`：提供实际 3D 场景：地面、环境光、方向光、四角支柱、左右两个发光 Actor 胶囊和脚下圆台、带辉光的青色移动 Emitter 球体，以及 Camera3D；
-- `scripts/object_demo.gd`：创建 Actor A（`Surface=Metal`、`Speed=0.75`、importance `+40`）与 Actor B（`Surface=Wood`、`Speed=0.35`、importance `-20`），管理对象作用域的 Switch/RTPC/importance、实例覆盖、循环实例与销毁重建；
-- `scripts/demo_hud.gd`：创建 HUD 面板并显示统计、对象参数、实例状态与操作提示；
-- `main.gd::_process`：移动 `MovingEmitter`、更新 `MusicEnergy` RTPC、刷新 HUD；
-- 开始播放 Music 循环。
+各场景按 `L` 停止全部声音。菜单和测试场景都能按 `C` 查看完整 HRTF 署名，弹窗可滚动、复制。弹窗打开时按 `C` 或 `Esc` 先关闭弹窗。播放、混音和声部场景中的两排柱形图采样自 Music、SFX 总线的峰值表，数值为当前峰值。
 
-操作：
+可以在编辑器中单独运行表中任意场景，也可从命令行直达，例如 `godot --path demo res://scenes/propagation.tscn`。[场景基类](../demo/scripts/test_scene.gd) 在发声节点就绪前启动引擎，退出场景时关闭。重新进入时音量、参数、追踪、声部、效果和统计都回到初始状态。[音频配置脚本](../demo/scripts/kokoro_audio_setup.gd) 按功能注册事件。只有混音场景和综合冒烟测试配置完整的效果链。
 
-| 按键 | 行为 |
-| --- | --- |
-| `Space` | 播放 `SFX.Shoot`（随机 Clip、随机音量/音高、并发 4 + 抢占最老） |
-| `F` | 在当前移动 Emitter 位置播放 `SFX.Spatial` |
-| `M` | 静音/恢复 Music Bus |
-| `L` | 停止全部 Voice（并清除对象循环的本地控制状态） |
-| `R` | 重新播放 Music 循环 |
-| `1` / `2` | 在 Actor A / Actor B 的 Emitter 位置 `post_event("SFX.Footstep", actor, emitter)`，HUD 显示该实例状态 |
-| `3` | 切换 Actor A 的 `Surface` Switch（`Metal` / `Wood`），影响下一次选片 |
-| `4` | 循环 Actor A 的对象 RTPC `Speed`（0.2 / 0.45 / 0.75 / 1.0），当前循环实例实时响应 |
-| `5` | 开始/停止 Actor A 的 `SFX.ActorLoop` 对象作用域循环实例（`post_event` / `stop_instance`） |
-| `6` | 切换 Actor A 循环实例的 `Speed` 覆盖（`set_instance_parameter` / `clear_instance_parameter`） |
-| `7` | 清除 Actor A 的对象 Switch/RTPC 覆盖与实例覆盖，回退到全局 `Surface=Metal`、`Speed=0.2` |
-| `8` | 循环 Actor A 的 importance bias（`+40` / `0` / `-40`） |
-| `X` | 销毁/重建 Actor A 的 Audio Object；销毁会停止其所有实例并隐藏可视化标记 |
-| `T` | 两个角色都存在时，清空旧通知，预约同帧脚步。B 在选片时临时使用 `Surface=Sand`，随后恢复 Wood。HUD 显示 B 的拒绝原因，控制台打印导出行数和文件路径 |
-| `U` | 切换 `Depth`，同时调整 SFX 低通、混响发送和音量。按 `Space` 或 `F` 试听 |
-| `H` | 切换内置参数双耳模型，按 `F` 试听移动声源；非空间背景音乐保持原声道 |
-| `B` | 启用内置 Viking v2 T（44.1 / 48 kHz）或参数化双耳（其他采样率），按 `H` 关闭 |
-| `C` | 查看可滚动、可复制的 HRTF 署名、来源和许可 |
+### 场景切换回归
+
+```bash
+godot --headless --path demo --max-fps 60 --quit-after 900 -- --scene-test
+godot --display-driver headless --audio-driver CoreAudio --path demo --max-fps 60 --quit-after 900 -- --scene-test
+```
+
+[测试脚本](../demo/tests/scene_test.gd) 通过视口发送鼠标和键盘输入，覆盖菜单、功能键、弹窗、场景内数字键、带活动声音和待执行追踪的切换、静音后重新进入、挡板开合以及声部回收。检查进程正常退出且日志含 `[SCENES] RESULT: PASS`，没有脚本错误、panic 或对象泄漏。`--quit-after` 用于限制运行时长，直接强制退出活跃的播放场景会跳过正常的关闭等待。
+
+综合验收由 [独立测试场景](../demo/tests/smoke.tscn) 运行，压力测试通过 `--hrtf-pressure` 直接调用探针。两者均不需要在菜单里选场景。
 
 ### 自动化冒烟测试
+
+切换空间档位时，控制线程可能错过本块的命令处理。测试按音频时钟等待当前块、5 ms 交叉淡化以及一个完整的新电平块，最少等待 20 ms，再取 220 ms 内的峰值。在 CoreAudio 48 kHz、每块 512 帧时，最早从第三个完整块读数，避免用跨越切换的峰值判断新档位。
 
 0.5 / 0.6 联动测试在独立的总线组上启用延迟补偿和 High 变速，静音干声，检查双视角、运动、低通遮挡、曲线校验、区域返回和 `Depth` 自动化。双耳模式从内置模型切换到自制合成 HRIR 后，返回路径应持续出声；清除 RTPC 后探测 Bus 峰值归零。停止后还检查实例终态及双耳池回收。
 
@@ -471,18 +462,12 @@ Godot [停止播放时](https://github.com/godotengine/godot/blob/4.5/servers/au
 
 ### 手动验收步骤
 
-1. 启动 Godot，确认 Output 面板没有 `Kokoro:` 开头的错误，场景中可见地面、支柱、左右发光 Actor 胶囊及脚下圆台、环绕移动的青色发光 Emitter 球体。
-2. 确认 HUD 出现并且 `Audio time` 持续增长。
-3. 按 `R` / 等待自动播放：Music 循环可听。
-4. 连续按 `Space`：能听到随机枪声；HUD `Voices` 出现且最终回落（并发抢占时 `Stolen` 增长）。
-5. 按 `F`：空间音效随 Emitter 绕圈，左右声道随距离/方向变化。
-6. 按 `1` / `2`：左右两侧 Actor 发出脚步声（`1` 为 Metal 选片、`2` 为 Wood 选片且 Speed 较低），HUD `Last instance` 显示实例状态。
-7. 按 `3` 后再按 `1`：Actor A 切换为 Wood 选片；按 `4` 调高 Speed 后再按 `1`：脚步声增益变大。
-8. 按 `5` 开始 Actor A 对象循环；按 `4` 改变对象 RTPC、按 `6` 切换实例覆盖时循环音高实时变化；再按 `5` 停止并观察状态变为 `Finished`。
-9. 按 `7` 清除 Actor A 的对象覆盖，HUD 参数回退到全局 `Metal` / `0.2`；按 `8` 观察 importance bias 循环；按 `X` 销毁/重建 Actor A，销毁后 `1/3/4/5/6/7/8` 不再作用且标记隐藏，重建后恢复。
-10. 按 `M`：Music 静音/恢复。
-11. 按 `L`：Voice 淡出，HUD `Voices` 回到 0。
-12. 关闭项目/重新加载场景：无崩溃、无卡死。
+1. 启动后检查菜单安静，点击播放卡片。按 `R` 播放音乐，按 `Space` 观察音效电平，按 `M` 静音。
+2. 按 `F2` 切到空间定位，确认没有背景音乐。按 `R` 连续试听，按 `P` 固定位置，切换 `B` 和 `H`。按 `C` 后用 `Esc` 关闭署名。
+3. 按 `F3`，用 `1` / `2` 对比两侧脚步。按 `5` 开启 A 的循环，依次按 `4`、`6`、`7`，观察速度覆盖并回退至 Metal、0.2。按 `X` 确认 A 消失，重建后按 `T` 检查 B 的 `Rejected (Conditions)` 和控制台导出路径。再按 `2` 确认 B 已恢复 Wood。
+4. 按 `F4`，先按 `R`，再用空格触发侧链。切换检测模式和水下滤波，观察总线电平。回到 F1，重新播放时音乐应可听。
+5. 按 `F5`，按 `R`、`W`，确认命中数从 0 到 5。切换材质并移开挡板，确认命中数回到 0。
+6. 按 `F6`，以 `R`、`V` 验证虚拟化及恢复，再按 `G` 观察组内最多两个实声。按 `L` 后实声与虚拟声部均回到 0。按 `Esc` 返回菜单，重新进入后计数清零。
 
 ### 导出验证（已完成）
 
@@ -547,7 +532,7 @@ AudioManager (Rust Node, autoload)
 | `play_event` 返回 0 | 事件名未注册（先 `add_event` / `reload_events`）、命令队列满或 GDExtension 未初始化 |
 | 没有声音但统计在增长 | 检查 Godot 主音量、AudioStreamPlayer 是否在播放、Master Bus 是否被 Mute/Solo 影响；`get_length()` 为 0 属正常（无限流） |
 | 空间音频没有方向变化 | 事件 `spatial` 未开启且播放时未提供位置/Emitter；或场景中没有 `KokoroAudioListener3D`（默认 Listener 在原点朝向 -Z） |
-| 输出失真/削波 | 0.1 不自动限幅；给 Master 添加 `AudioLimiter`（Demo 已加），或降低事件/Bus 音量 |
+| 输出失真/削波 | 0.1 不自动限幅；给 Master 添加 `AudioLimiter`（播放与混音场景已加），或降低事件/Bus 音量 |
 | 音乐/音效在导出后消失 / 日志提示 clip not found | 音频 `.wav` 导入方式不是 `Keep File (exported as is)`，PCK 中没有原始文件；按 4.4 设置 `importer="keep"` 并重新导出 |
 | `rate_scale` 无效 | 0.1 的 `_mix` 忽略 `rate_scale`，请用 `set_voice_pitch` 或事件 pitch 控制音高 |
 | 多个 Listener 行为异常 | 0.1 仅支持单 Listener；只激活一个 `KokoroAudioListener3D` |
@@ -642,7 +627,7 @@ AudioManager.set_hrir(AudioManager.stats().sample_rate, points, 32768)
 
 ### 总线参数自动化
 
-在 Inspector 新建 `KokoroBusAutomation` 资源，每份描述一个全局参数到一个总线目标的映射。示例可直接打开 Demo 的[低通](../demo/automation/water_cutoff.tres)、[发送](../demo/automation/water_send.tres)和[音量](../demo/automation/water_volume.tres)资源。按 `U` 时，`Depth` 在 70 ms 内把低通从 7 kHz 降至 650 Hz，在 100 ms 内将混响发送从 0.25 提至 0.7，并在 80 ms 内将 SFX 总线衰减 3 dB。再按一次清除该参数，回到当前基础值。
+在 Inspector 新建 `KokoroBusAutomation` 资源，每份描述一个全局参数到一个总线目标的映射。示例可直接打开 Demo 的[低通](../demo/automation/water_cutoff.tres)、[发送](../demo/automation/water_send.tres)和[音量](../demo/automation/water_volume.tres)资源。在 F4 动态混音场景按 `U` 时，`Depth` 在 70 ms 内把低通从 7 kHz 降至 650 Hz，在 100 ms 内将混响发送从 0.25 提至 0.7，并在 80 ms 内将 SFX 总线衰减 3 dB。再按一次清除该参数，回到当前基础值。
 
 先建立总线、效果及路由。下面的代码接续上文的 `Score` 和 `Hall` 示例。
 

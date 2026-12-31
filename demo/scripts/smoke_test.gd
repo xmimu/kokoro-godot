@@ -365,11 +365,13 @@ func _check_profiles_and_fader(tree: SceneTree, manager: KokoroAudioManager) -> 
 		return false
 	var pan := await _peak_over_window(tree, manager, event.bus)
 	if measured <= 0 or pan < 20.0 * measured:
+		print("[SMOKE] profile contrast measured=", measured, " pan=", pan)
 		return false
 	if not manager.set_voice_spatial_profile(voice, AudioEvent.PROFILE_AUTO):
 		return false
 	var automatic := await _peak_over_window(tree, manager, event.bus)
 	if automatic <= 0 or pan < 20.0 * automatic or not manager.set_voice_spatial_profile(voice, -1):
+		print("[SMOKE] profile override pan=", pan, " auto=", automatic)
 		return false
 	var gate := KokoroBusAutomation.new()
 	gate.bus = event.bus
@@ -397,12 +399,14 @@ func _check_profiles_and_fader(tree: SceneTree, manager: KokoroAudioManager) -> 
 		return false
 	var unchanged := await _peak_over_window(tree, manager, event.bus)
 	if not is_equal_approx(unchanged, pan):
+		print("[SMOKE] failed batch pan=", pan, " after=", unchanged)
 		return false
 	offset.exponent = 2
 	if not manager.bind_bus_rtpcs(mappings):
 		return false
 	var muted := await _peak_over_window(tree, manager, event.bus)
 	if muted != 0 or not manager.clear_rtpc("Gate"):
+		print("[SMOKE] fader gate peak=", muted)
 		return false
 	var restored := await _peak_over_window(tree, manager, event.bus)
 	print("[SMOKE] profiles measured=", measured, " pan=", pan, " auto=", automatic,
@@ -614,12 +618,15 @@ func _check_silent_return(tree: SceneTree, manager: KokoroAudioManager) -> float
 	print("[SMOKE] Timed out waiting for fresh ProbeOut meters")
 	return -1.0
 
-# Start after the 5 ms crossfade and sample a full footstep. Slow bank
-# preparation on the previous game frame must not consume this window.
+# Submission may miss a block already in flight. Allow for that block,
+# the 5 ms crossfade and one full peak meter block (at most 512 frames
+# each in KokoroAudioManager). At 48 kHz, 20 ms alone can sample the fade.
 func _peak_over_window(tree: SceneTree, manager: KokoroAudioManager, bus: String = "ProbeOut") -> float:
 	var initial := manager.stats()
-	var first := int(initial.sample_position) + ceili(0.02 * float(initial.sample_rate))
-	var end := first + ceili(0.22 * float(initial.sample_rate))
+	var rate := float(initial.sample_rate)
+	var settle := maxi(ceili(0.02 * rate), 2 * 512 + ceili(0.005 * rate))
+	var first := int(initial.sample_position) + settle
+	var end := first + ceili(0.22 * rate)
 	var deadline := Time.get_ticks_msec() + 1500
 	var peak := 0.0
 	while Time.get_ticks_msec() < deadline:

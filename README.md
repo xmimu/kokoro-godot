@@ -4,7 +4,7 @@
 
 - `src/`：GDExtension Rust 适配层（`KokoroAudioManager`、`AudioEvent`、`KokoroAudioEmitter3D` 等）
 - `addons/kokoro/`：可分发的 Godot 插件目录（GDExtension、Autoload 与平台动态库）
-- `demo/`：Godot 4 演示工程，包含 3D 场景、对象/实例、调度、混音与冒烟测试
+- `demo/`：Godot 4 演示工程，含场景选择菜单、六个独立功能场景和自动化测试
 - `tools/`：构建脚本，将动态库输出到 `addons/kokoro/bin/` 并把根 `addons/kokoro/` 同步到 `demo/addons/kokoro/`（生成目录，不提交）
 - `docs/GODOT.md`：集成指南、资源属性、Demo 说明与故障排查
 - `docs/MIGRATION.md`：从核心仓库内嵌适配层迁移到本仓库的说明
@@ -20,11 +20,15 @@
 
 然后用 Godot 4.5+ 打开 `demo/project.godot`。
 
-当前集成分支依赖核心 `31b88ed`，远端可获取该提交后才能直接从新环境构建。本地联调见 [迁移说明](docs/MIGRATION.md#依赖变化)。
+当前集成分支依赖核心 `2f33100`，远端可获取该提交后才能直接从新环境构建。本地联调见 [迁移说明](docs/MIGRATION.md#依赖变化)。
+
+## 测试场景
+
+运行 `godot --path demo` 进入静音菜单。点击卡片或按 **1–6** 进入播放、空间、对象、混音、遮挡或声部测试。场景内可点击顶部标签或按 **F1–F6** 直接切换，**Esc** 返回菜单，**L** 停止全部声音。切换时清空本轮音频状态。每个场景也能在编辑器中单独运行。详见[各场景按键和验收步骤](docs/GODOT.md#6-demo-说明与实机验收)。
 
 ## 动态混音与空间音频
 
-Demo 启动时使用普通声像。按 **B** 启用内置 Viking v2 T（44.1 / 48 kHz，其他采样率使用参数化双耳），按 **F** 试听移动声源，按 **H** 关闭双耳或重新启用参数化模型。按 **U** 切换[水下低通、混响发送和音量](docs/GODOT.md#总线参数自动化)，三条曲线可在 Inspector 中单独编辑。
+**F2 空间定位**默认使用普通声像。按 **B** 启用内置 Viking v2 T（44.1 / 48 kHz，其他采样率使用参数化双耳），按 **F** 试听移动声源，按 **H** 关闭双耳或重新启用参数化模型。在 **F4 动态混音** 按 **U** 切换[水下低通、混响发送和音量](docs/GODOT.md#总线参数自动化)，三条曲线可在 Inspector 中单独编辑。
 
 可按[事件和声部](docs/GODOT.md#事件与声部的空间档位)选择普通声像、参数化双耳、三档 HRTF 或自动模式。多声源场景可调用 `AudioManager.enable_adaptive_hrtf(8, 128, 60)`，详见[负载控制与复测](docs/GODOT.md#按负载调整双耳声部)。
 
@@ -33,13 +37,14 @@ Demo 启动时使用普通声像。按 **B** 启用内置 Viking v2 T（44.1 / 4
 ## 内容预检与播放追踪
 
 - `AudioManager.validate_bank(bank)` 一次返回多条带资源、事件、Clip 索引和修复建议的诊断，保留当前注册内容。
-- Demo 按 **T** 预约两个角色同帧踩地。B 临时使用没有匹配素材的 `Sand`，HUD 显示 `Rejected (Conditions)`。控制台打印 `user://steps-*.jsonl` 的实际路径。按 `2` 可确认 B 已恢复原地面材质。
+- 在 **F3 对象与实例** 按 **T** 预约两个角色同帧踩地。B 临时使用没有匹配素材的 `Sand`，HUD 显示 `Rejected (Conditions)`。控制台打印 `user://steps-*.jsonl` 的实际路径。按 `2` 可确认 B 已恢复原地面材质。
 - `set_playback_diagnostics(true)` 打开流和路由通知。`poll_voice_event()` 与 `export_voice_trace()` 消费同一队列。[接口和限制](docs/GODOT.md#播放诊断和导出)。
 
 ## 冒烟测试
 
 ```bash
 godot --headless --path demo --import
+godot --headless --path demo --max-fps 60 --quit-after 900 -- --scene-test
 godot --headless --path demo -- --smoke-test
 godot --display-driver headless --audio-driver CoreAudio --path demo -- --smoke-test
 ```

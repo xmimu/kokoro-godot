@@ -15,11 +15,18 @@
 | 0.6.2 自适应双耳 | 核心 commit `4d3b9ebd9a332374df8daf29b004fca4a655154a` | macOS arm64 Godot 4.7.2 导出包通过 Dummy 44.1 kHz、CoreAudio 48 kHz 的冒烟与 128 路运动压力测试。覆盖固定、自适应、非法替换、署名和关闭回收，见[本机复测](#自适应双耳本机复测) |
 | 0.6.2 内置 Viking T | 核心 commit `51fd6b92975a0583f95ebe46edb13541d9979607` | macOS arm64 Godot 4.7.2。插件 ZIP 解包、两种驱动导出冒烟和两档预算下的 128 路运动测试通过，见[Viking T 本机复测](#viking-t-本机复测) |
 | 0.5.1 总线自动化与 0.6.3 声部选档 | 核心 commit `31b88edda10d7c844b1478569392234ad408483f` | Godot 4.7.2 macOS arm64 实测，见[混音自动化与空间档位复测](#混音自动化与空间档位复测) |
+| 0.5 / 0.6 分场景 Demo | 核心 commit `2f3310036270cb1c8f025a930f79f7d8df24284e` | macOS arm64 Godot 4.7.2 导出包在 Dummy 44.1 kHz 和 CoreAudio 48 kHz 通过[六场景切换与综合冒烟](GODOT.md#场景切换回归)。Dummy 完成 80 轮并发关闭测试 |
 
 - 适配器包版本仍为 `0.3.0`，与核心发布独立。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
 - `7e55d82` 集成时的 Windows Release DLL SHA-256 为 `960abe2535630f5a8d8ff9ad25725755ceeead057e7bc36c45b9209e84665a41`。当时已对本地 ZIP 解包复测。
 - `cefaeec` 本地联调的 Windows Release DLL SHA-256 为 `b2f92563a6914c647a3c23e6f12fb89861e92af777b5514f8cdb116cddd88aaa`。
 - `5ea9c45` 本地联调的 Windows Release DLL SHA-256 为 `fc6382bfd1e76209e7ea5045128b07c9afec1abc931695f59dda05dfda99d17f`。构建、插件和 Demo 三处一致。Debug / Release 各 3 项单测通过，严格 Clippy、rustdoc、fmt 和 Rust 1.94.1 检查通过。四次冒烟均为 44100 Hz，丢命令、丢通知和流欠载为 0。本轮未生成发布包，未跑远程 CI、macOS CoreAudio、设备长测或实测 HRIR 听评。Windows 首次导入需注意[扩展清单](GODOT.md#方式-a使用-demo-工程)。
+
+### 分场景 Demo 本机复测
+
+Godot 4.7.2、macOS arm64，核心 `2f33100`。两个驱动均从导出的应用运行 `--scene-test` 和 `--smoke-test`，检查退出码、PASS 标记及脚本错误、panic 和对象泄漏。五项 Rust 测试、格式、Clippy 和无默认特性检查通过。PCK 保留 Viking v2 T 完整署名。
+
+另以 `--hrtf-pressure` 在 CoreAudio 48 kHz 上复测 128 路运动。60% 目标在运动和恢复运动阶段均保持 128 路双耳，抽样负载 p95 均为 34.5%。25% 目标的这两段 p95 为 26.0% 和 23.0%，分别有 10/166 和 2/153 次抽样超标。该探针检查连续播放和回收，PASS 不保证每帧都能满足预算。
 
 ## 发布前检查
 
@@ -30,6 +37,7 @@ cargo test --release --locked
 cargo build --release --locked
 ./tools/build.sh
 godot --headless --path demo --import
+godot --headless --path demo --max-fps 60 --quit-after 900 -- --scene-test
 godot --headless --path demo -- --smoke-test
 godot --display-driver headless --audio-driver CoreAudio --path demo -- --smoke-test
 ```
@@ -53,7 +61,7 @@ addons/kokoro/
 ```
 
 - 动态库由目标平台分别构建。macOS 分发建议合并为 universal 二进制并按需签名和公证。
-- 默认动态库包含 [Viking v2 T](GODOT.md#内置-viking-v2-t)。构建脚本在同步前检查数据集 DOI 和许可链接。保留 `THIRD_PARTY_NOTICES.txt`，将其内容加入产品第三方声明，或通过 `AudioManager.builtin_hrtf_notice()` 展示相同内容。导出 Demo 后运行 `-- --smoke-test` 核对 PCK 中的文件，按 `C` 可查看全文。
+- 默认动态库包含 [Viking v2 T](GODOT.md#内置-viking-v2-t)。构建脚本在同步前检查数据集 DOI 和许可链接。保留 `THIRD_PARTY_NOTICES.txt`，将其内容加入产品第三方声明，或通过 `AudioManager.builtin_hrtf_notice()` 展示相同内容。导出 Demo 后运行 `-- --scene-test` 检查六个场景能否切换，再运行 `-- --smoke-test` 核对 PCK 中的文件。按 `C` 可查看全文。
 - 打 tag（如 `v0.3.0`）时附上 checksums，并在干净临时工程里用发布包执行一次 `--import` 与 `--smoke-test`。
 - 面向 Godot Asset Library 发布时，将 `addons/kokoro/` 作为 zip 的根目录结构打包。
 

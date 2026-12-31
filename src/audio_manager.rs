@@ -300,6 +300,40 @@ fn event_field(field: &'static str) -> &'static str {
 #[godot_api]
 impl INode for KokoroAudioManager {
     fn ready(&mut self) {
+        self.start();
+    }
+
+    fn process(&mut self, _delta: f64) {
+        if let Some(control) = &self.control {
+            control.maintain();
+            while let Some(emitter) = self.retired_emitters.last().copied() {
+                match control.destroy_emitter(emitter) {
+                    Err(kokoro::engine::EngineError::CommandQueueFull) => break,
+                    _ => {
+                        self.retired_emitters.pop();
+                    }
+                }
+            }
+        }
+    }
+
+    fn exit_tree(&mut self) {
+        self.release_runtime();
+    }
+}
+
+#[godot_api]
+impl KokoroAudioManager {
+    /// Start a fresh runtime after shutdown. Already running managers are unchanged.
+    /// Call before new emitters enter the tree. Handles from a prior run are invalid.
+    #[func]
+    fn start(&mut self) -> bool {
+        if self.control.is_some() {
+            return true;
+        }
+        if !self.base().is_inside_tree() {
+            return false;
+        }
         let mix_rate = AudioServer::singleton().get_mix_rate();
         let sample_rate = if mix_rate.is_finite() && mix_rate >= 8_000.0 {
             mix_rate.round() as u32
@@ -322,7 +356,7 @@ impl INode for KokoroAudioManager {
             }
             match self.build_voice_management(real) {
                 Some(management) => Some(management),
-                None => return,
+                None => return false,
             }
         } else {
             None
@@ -335,7 +369,7 @@ impl INode for KokoroAudioManager {
             Ok(pair) => pair,
             Err(err) => {
                 godot_error!("Kokoro: failed to create engine: {err}");
-                return;
+                return false;
             }
         };
 
@@ -363,29 +397,9 @@ impl INode for KokoroAudioManager {
         );
 
         self.register_all_events();
+        true
     }
 
-    fn process(&mut self, _delta: f64) {
-        if let Some(control) = &self.control {
-            control.maintain();
-            while let Some(emitter) = self.retired_emitters.last().copied() {
-                match control.destroy_emitter(emitter) {
-                    Err(kokoro::engine::EngineError::CommandQueueFull) => break,
-                    _ => {
-                        self.retired_emitters.pop();
-                    }
-                }
-            }
-        }
-    }
-
-    fn exit_tree(&mut self) {
-        self.release_runtime();
-    }
-}
-
-#[godot_api]
-impl KokoroAudioManager {
     /// Plays an event by name and returns a voice handle (`0` on failure).
     #[func]
     fn play_event(&self, name: GString, #[opt(default = -1)] profile: i64) -> i64 {
@@ -1809,6 +1823,7 @@ impl KokoroAudioManager {
                 player.stop();
             }
             player.set_stream(Gd::<AudioStream>::null_arg());
+            player.queue_free();
         }
         self.player = None;
         self.stream = None;

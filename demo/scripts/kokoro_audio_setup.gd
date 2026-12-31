@@ -4,6 +4,15 @@ const GLOBAL_SURFACE := "Metal"
 const GLOBAL_SPEED := 0.2
 
 func setup(manager: KokoroAudioManager) -> AudioEvent:
+	var music_event := add_music(manager)
+	add_shoot(manager)
+	add_actors(manager)
+	add_spatial(manager)
+	add_garden(manager)
+	configure_mix(manager)
+	return music_event
+
+func add_music(manager: KokoroAudioManager) -> AudioEvent:
 	var music_event := _make_event(
 		"Music.Loop",
 		["res://audio/music_loop.wav"],
@@ -11,10 +20,15 @@ func setup(manager: KokoroAudioManager) -> AudioEvent:
 	music_event.streaming = true
 	_add_rtpc(music_event, "MusicEnergy", 0, 0.0, 1.0, 0.35, 1.0)
 	manager.add_event(music_event)
+	return music_event
+
+func add_shoot(manager: KokoroAudioManager) -> void:
 	manager.add_event(_make_event(
 		"SFX.Shoot",
 		["res://audio/shoot_01.wav", "res://audio/shoot_02.wav"],
 		"SFX", false, false, 1, PackedFloat32Array([0.5, 0.5]), 0.9, 1.0, 4, true))
+
+func add_actors(manager: KokoroAudioManager) -> void:
 	var footstep_event := _make_event(
 		"SFX.Footstep",
 		["res://audio/footstep.wav", "res://audio/pickup.wav"],
@@ -23,10 +37,6 @@ func setup(manager: KokoroAudioManager) -> AudioEvent:
 	footstep_event.clip_switch_values = PackedStringArray(["Metal", "Wood"])
 	_add_rtpc(footstep_event, "Speed", 0, 0.0, 1.0, 0.2, 1.0)
 	manager.add_event(footstep_event)
-	manager.add_event(_make_event(
-		"SFX.Spatial",
-		["res://audio/pickup.wav"],
-		"SFX", false, true, 0, PackedFloat32Array(), 0.9, 1.0, 0, false))
 	var actor_loop_event := _make_event(
 		"SFX.ActorLoop",
 		["res://audio/pickup.wav"],
@@ -38,6 +48,17 @@ func setup(manager: KokoroAudioManager) -> AudioEvent:
 	_add_rtpc(actor_loop_event, "Speed", 1, 0.0, 1.0, 0.75, 1.25)
 	actor_loop_event.rtpc_options = [{"curve": 2, "smoothing_ms": 30.0}]
 	manager.add_event(actor_loop_event)
+	manager.set_switch("Surface", GLOBAL_SURFACE)
+	manager.set_rtpc("Speed", GLOBAL_SPEED)
+	manager.set_parameters(0, "SFX.ActorLoop", {"Speed": GLOBAL_SPEED})
+
+func add_spatial(manager: KokoroAudioManager) -> void:
+	manager.add_event(_make_event(
+		"SFX.Spatial",
+		["res://audio/pickup.wav"],
+		"SFX", false, true, 0, PackedFloat32Array(), 0.9, 1.0, 0, false))
+
+func add_garden(manager: KokoroAudioManager) -> void:
 	var garden_event := _make_event(
 		"SFX.Garden",
 		["res://audio/pickup.wav"],
@@ -50,13 +71,7 @@ func setup(manager: KokoroAudioManager) -> AudioEvent:
 	garden_event.fade_out_ms = 80.0
 	manager.add_event(garden_event)
 
-	_configure_bus_effects(manager)
-	manager.set_switch("Surface", GLOBAL_SURFACE)
-	manager.set_rtpc("Speed", GLOBAL_SPEED)
-	manager.set_parameters(0, "SFX.ActorLoop", {"Speed": GLOBAL_SPEED})
-	return music_event
-
-func _configure_bus_effects(manager: KokoroAudioManager) -> void:
+func configure_mix(manager: KokoroAudioManager) -> void:
 	if not manager.set_sidechain("Music", "SFX", -22.0, 4.0, true, 8.0, Vector3(8, 45, 120)):
 		push_error("Could not install music ducking")
 	manager.add_limiter_effect("Master", 0.95)
