@@ -42,7 +42,7 @@ impl INode3D for KokoroAudioEmitter3D {
 impl KokoroAudioEmitter3D {
     /// Plays an event attached to this emitter.
     #[func]
-    fn play_event(&mut self, name: GString) -> i64 {
+    fn play_event(&mut self, name: GString, #[opt(default = -1)] profile: i64) -> i64 {
         if self.emitter_id <= 0 {
             self.ensure_emitter();
         }
@@ -55,7 +55,7 @@ impl KokoroAudioEmitter3D {
         };
         manager
             .bind()
-            .play_event_from_emitter(name, self.emitter_id)
+            .play_event_from_emitter(name, self.emitter_id, profile)
     }
 
     /// Returns the emitter id allocated for this node.

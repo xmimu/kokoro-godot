@@ -25,9 +25,19 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	event.max_instances = 0
 	if not manager.add_event(event) or not manager.enable_adaptive_hrtf(FLOOR, COUNT, target):
 		return false
+	var emitters := PackedInt64Array()
+	var positions := PackedVector3Array()
+	for i in COUNT:
+		var id := manager.create_emitter()
+		if id <= 0:
+			return false
+		emitters.append(id)
+		positions.append(Vector3.FORWARD)
+	if not manager.set_emitter_positions(emitters, positions):
+		return false
 	var handles: Array[int] = []
 	for i in COUNT:
-		var handle := manager.play_event_at(event.event_name, Vector3.FORWARD)
+		var handle := manager.play_event_from_emitter(event.event_name, emitters[i])
 		if handle <= 0:
 			return false
 		handles.append(handle)
@@ -35,6 +45,9 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	print("[HRTF] driver=", AudioServer.get_driver_name(), " rate=", manager.stats().sample_rate)
 	for phase in ["move", "recover", "resume"]:
 		var playing := FLOOR if phase == "recover" else COUNT
+		var group := emitters.slice(0, playing)
+		positions.resize(playing)
+		var max_pending := 0
 		for i in range(FLOOR, COUNT):
 			if phase == "recover":
 				manager.pause(handles[i])
@@ -60,6 +73,7 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 				return false
 			if stats.binaural_target_percent != target or stats.dropped_commands != 0:
 				return false
+			max_pending = maxi(max_pending, stats.pending_commands)
 			min_limit = mini(min_limit, stats.binaural_voice_limit)
 			max_limit = maxi(max_limit, stats.binaural_voice_limit)
 			var current_peak := float(manager.bus_meter("Master").get("peak", 0.0))
@@ -72,22 +86,34 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 			for i in playing:
 				var angle := TAU * (float(i) / COUNT + 2.0 * t)
 				var el := 1.2 * sin(angle - TAU * t)
-				manager.set_voice_position(handles[i], Vector3(sin(angle) * cos(el), sin(el), -cos(angle) * cos(el)))
+				positions[i] = Vector3(sin(angle) * cos(el), sin(el), -cos(angle) * cos(el))
+			if not manager.set_emitter_positions(group, positions):
+				return false
 		var end := manager.stats()
 		if end.sample_position <= initial or poses == 0 or peak <= 0.0:
 			return false
 		costs.sort()
 		var p95 := costs[ceili(poses * 0.95) - 1]
 		print("[HRTF] ", phase, " playing=", playing, " min=", min_limit, " max=", max_limit,
-			" end=", end.binaural_voice_limit, " poses=", poses, " peak=", peak, " sampled_render_p95_pct=", p95)
+			" end=", end.binaural_voice_limit, " poses=", poses, " max_pending=", max_pending, " peak=", peak, " sampled_render_p95_pct=", p95)
 		if end.dropped_commands != 0 or p95 <= 0.0:
 			return false
 		if min_limit < FLOOR or max_limit > COUNT or end.dropped_notifications != 0:
 			return false
 	for h in handles:
-		manager.stop(h)
+		if not manager.try_stop(h):
+			return false
 	if not manager.enable_hrtf(false):
 		return false
-	await tree.create_timer(0.3).timeout
-	var stopped := manager.stats()
-	return stopped.real_voices == 0 and stopped.resident_effect_bytes == 0 and stopped.binaural_voice_limit == 0
+	for id in emitters:
+		manager.destroy_emitter(id)
+	var deadline := Time.get_ticks_msec() + 1500
+	while Time.get_ticks_msec() < deadline:
+		await tree.process_frame
+		var stopped := manager.stats()
+		if stopped.dropped_commands != 0 or stopped.dropped_notifications != 0:
+			return false
+		if stopped.real_voices == 0 and stopped.resident_effect_bytes == 0 and stopped.binaural_voice_limit == 0 and stopped.pending_commands == 0:
+			print("[HRTF] stopped voices=0 effects=0 pending=0 drops=0")
+			return true
+	return false

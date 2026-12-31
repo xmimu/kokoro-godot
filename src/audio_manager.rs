@@ -7,7 +7,7 @@ use kokoro::engine::{
     AudioObjectId, BankDiagnostic, BankUpdate, ClipDefinition, ConcurrencyMode,
     ConcurrencySettings, EngineConfig, EngineControl, EngineError, EventDefinition,
     EventInstanceId, EventParameters, LatePolicy, LoadMode, LoopMode, PlayOptions, RealizePolicy,
-    RtpcBinding, RtpcTarget, SelectionMode, SpatialSettings, VoiceGroupBudget,
+    RtpcBinding, RtpcTarget, SelectionMode, SpatialProfile, SpatialSettings, VoiceGroupBudget,
     VoiceManagementConfig, VoicePolicy, create_engine, create_engine_with_voice_management,
 };
 use kokoro::spatial::{AttenuationModel, SpatialConfig};
@@ -108,6 +108,7 @@ struct EventData {
     max_instances: u32,
     steal_oldest: bool,
     spatial: bool,
+    spatial_profile: i64,
     min_distance: f32,
     max_distance: f32,
     rolloff: f32,
@@ -131,6 +132,32 @@ struct EventData {
     over_limit_policy: i32,
     on_realize_policy: i32,
     max_virtual_ms: f32,
+}
+
+fn spatial_profile(code: i64) -> Option<SpatialProfile> {
+    SpatialProfile::from_u8(u8::try_from(code).ok()?)
+}
+
+fn play_options(code: i64) -> Option<PlayOptions> {
+    let options = PlayOptions::new();
+    Some(if code == -1 {
+        options
+    } else {
+        options.with_spatial_profile(spatial_profile(code)?)
+    })
+}
+
+#[test]
+fn profiles_distinguish_event_inheritance_from_auto() {
+    assert_eq!(play_options(-1).unwrap().spatial_profile, None);
+    assert_eq!(spatial_profile(-1), None);
+    for code in 0..=5 {
+        let profile = play_options(code).unwrap().spatial_profile.unwrap();
+        assert_eq!(profile as i64, code);
+    }
+    for code in [-2, 6, 256, 1 << 32, i64::MAX] {
+        assert!(play_options(code).is_none());
+    }
 }
 
 fn checked_emitter_id(value: i64) -> Option<EmitterId> {
@@ -348,11 +375,11 @@ impl INode for KokoroAudioManager {
 impl KokoroAudioManager {
     /// Plays an event by name and returns a voice handle (`0` on failure).
     #[func]
-    fn play_event(&self, name: GString) -> i64 {
-        let Some(control) = &self.control else {
+    fn play_event(&self, name: GString, #[opt(default = -1)] profile: i64) -> i64 {
+        let (Some(control), Some(options)) = (&self.control, play_options(profile)) else {
             return 0;
         };
-        match control.play_event(&name.to_string()) {
+        match control.play_event_with(&name.to_string(), options) {
             Ok(handle) => handle.raw() as i64,
             Err(err) => {
                 godot_error!("Kokoro: play_event('{}') failed: {err}", name);
@@ -459,11 +486,16 @@ impl KokoroAudioManager {
 
     /// Plays an event at a fixed 3D world position.
     #[func]
-    fn play_event_at(&self, name: GString, position: Vector3) -> i64 {
-        let Some(control) = &self.control else {
+    fn play_event_at(
+        &self,
+        name: GString,
+        position: Vector3,
+        #[opt(default = -1)] profile: i64,
+    ) -> i64 {
+        let (Some(control), Some(options)) = (&self.control, play_options(profile)) else {
             return 0;
         };
-        let options = PlayOptions::new().at_position([position.x, position.y, position.z]);
+        let options = options.at_position(position.to_array());
         match control.play_event_with(&name.to_string(), options) {
             Ok(handle) => handle.raw() as i64,
             Err(err) => {
@@ -490,11 +522,16 @@ impl KokoroAudioManager {
 
     /// Schedules an event to start at an absolute sample position.
     #[func]
-    fn schedule_event(&self, name: GString, at_sample: i64) -> i64 {
-        let Some(control) = &self.control else {
+    fn schedule_event(
+        &self,
+        name: GString,
+        at_sample: i64,
+        #[opt(default = -1)] profile: i64,
+    ) -> i64 {
+        let (Some(control), Some(options)) = (&self.control, play_options(profile)) else {
             return 0;
         };
-        match control.schedule_event(&name.to_string(), at_sample.max(0) as u64) {
+        match control.schedule_event_with(&name.to_string(), at_sample.max(0) as u64, options) {
             Ok(handle) => handle.raw() as i64,
             Err(err) => {
                 godot_error!("Kokoro: schedule_event('{}') failed: {err}", name);
@@ -511,9 +548,9 @@ impl KokoroAudioManager {
         at_sample: i64,
         policy: i32,
         grid: i64,
+        #[opt(default = -1)] profile: i64,
     ) -> i64 {
-        use kokoro::engine::LatePolicy;
-        let Some(c) = &self.control else {
+        let (Some(c), Some(options)) = (&self.control, play_options(profile)) else {
             return 0;
         };
         let Some(late) = u32::try_from(policy)
@@ -526,7 +563,7 @@ impl KokoroAudioManager {
         match c.schedule_event_with_policy(
             &name.to_string(),
             at_sample.max(0) as u64,
-            PlayOptions::default(),
+            options,
             late,
         ) {
             Ok(h) => h.raw() as i64,
@@ -540,15 +577,20 @@ impl KokoroAudioManager {
     /// Plays an event attached to a spatial emitter previously created with
     /// [`AudioManager::create_emitter`].
     #[func]
-    pub(crate) fn play_event_from_emitter(&self, name: GString, emitter_id: i64) -> i64 {
-        let Some(control) = &self.control else {
+    pub(crate) fn play_event_from_emitter(
+        &self,
+        name: GString,
+        emitter_id: i64,
+        #[opt(default = -1)] profile: i64,
+    ) -> i64 {
+        let (Some(control), Some(options)) = (&self.control, play_options(profile)) else {
             return 0;
         };
         let Some(id) = checked_emitter_id(emitter_id) else {
             godot_error!("Kokoro: invalid emitter id: {emitter_id}");
             return 0;
         };
-        let options = PlayOptions::new().on_emitter(id);
+        let options = options.on_emitter(id);
         match control.play_event_with(&name.to_string(), options) {
             Ok(handle) => handle.raw() as i64,
             Err(err) => {
@@ -556,6 +598,20 @@ impl KokoroAudioManager {
                 0
             }
         }
+    }
+
+    /// Replace a live voice's spatial preference. Omit the profile to inherit the event again.
+    #[func]
+    fn set_voice_spatial_profile(&self, voice: i64, #[opt(default = -1)] profile: i64) -> bool {
+        let (Some(control), Some(options)) = (&self.control, play_options(profile)) else {
+            return false;
+        };
+        voice > 0
+            && report(
+                "set_voice_spatial_profile",
+                control
+                    .set_voice_spatial_profile(VoiceHandle(voice as u64), options.spatial_profile),
+            )
     }
 
     /// Stops a voice with its event's default fade-out.
@@ -792,12 +848,10 @@ impl KokoroAudioManager {
 
     /// Sets a global RTPC (real-time parameter) value.
     #[func]
-    fn set_rtpc(&self, name: GString, value: f32) {
-        if let Some(control) = &self.control
-            && let Err(err) = control.set_rtpc(&name.to_string(), value)
-        {
-            godot_error!("Kokoro: set_rtpc('{name}') failed: {err}");
-        }
+    fn set_rtpc(&self, name: GString, value: f32) -> bool {
+        self.control
+            .as_ref()
+            .is_some_and(|control| report("set_rtpc", control.set_rtpc(&name.to_string(), value)))
     }
 
     /// Sets the active value of a global switch group.
@@ -851,6 +905,31 @@ impl KokoroAudioManager {
                 Ok(()) => {}
             }
         }
+    }
+
+    /// Publish all changed emitter positions for one simulation tick as a
+    /// single command. Validation and coalescing happen on the control thread.
+    #[func]
+    fn set_emitter_positions(
+        &self,
+        emitters: PackedInt64Array,
+        positions: PackedVector3Array,
+    ) -> bool {
+        let Some(control) = &self.control else {
+            return false;
+        };
+        let ids = emitters.as_slice();
+        if ids.len() != positions.len()
+            || ids.len() > control.config().max_emitters
+            || ids.iter().any(|&id| checked_emitter_id(id).is_none())
+        {
+            return false;
+        }
+        let updates = ids
+            .iter()
+            .zip(positions.as_slice())
+            .map(|(&id, p)| (EmitterId(id as u32), [p.x, p.y, p.z]));
+        control.set_emitter_positions(updates).is_ok()
     }
 
     /// Updates an emitter's world-space position.
@@ -1480,11 +1559,21 @@ impl KokoroAudioManager {
         })
     }
     #[func]
-    fn post_event(&self, name: GString, object: i64, emitter: i64) -> i64 {
-        self.submit_instance(name, object, emitter, None)
+    fn post_event(
+        &self,
+        name: GString,
+        object: i64,
+        emitter: i64,
+        #[opt(default = -1)] profile: i64,
+    ) -> i64 {
+        self.submit_instance(name, object, emitter, profile, None)
     }
 
     /// Absolute engine frame; returns an instance ID, like post_event.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Godot exposes these typed arguments to GDScript"
+    )]
     #[func]
     fn schedule_instance(
         &self,
@@ -1494,6 +1583,7 @@ impl KokoroAudioManager {
         at_sample: i64,
         policy: i32,
         grid: i64,
+        #[opt(default = -1)] profile: i64,
     ) -> i64 {
         let Some(late) = u32::try_from(policy)
             .ok()
@@ -1505,7 +1595,7 @@ impl KokoroAudioManager {
         let Ok(at) = u64::try_from(at_sample) else {
             return 0;
         };
-        self.submit_instance(name, object, emitter, Some((at, late)))
+        self.submit_instance(name, object, emitter, profile, Some((at, late)))
     }
 
     fn submit_instance(
@@ -1513,12 +1603,13 @@ impl KokoroAudioManager {
         name: GString,
         object: i64,
         emitter: i64,
+        profile: i64,
         schedule: Option<(u64, LatePolicy)>,
     ) -> i64 {
-        let Some(c) = &self.control else {
+        let (Some(c), Some(options)) = (&self.control, play_options(profile)) else {
             return 0;
         };
-        let mut params = EventParameters::default();
+        let mut params = EventParameters::default().with_options(options);
         if emitter != 0 {
             let Some(id) = checked_emitter_id(emitter) else {
                 godot_error!("Kokoro: invalid emitter id: {emitter}");
@@ -1689,7 +1780,21 @@ impl KokoroAudioManager {
 
     fn release_runtime(&mut self) {
         if let Some(player) = &mut self.player {
-            player.stop();
+            // Godot calls Playback::is_playing during stop. Let the driver's
+            // mutable _mix borrow finish first, then release the lock before
+            // set_stream emits notifications or dropping engine resources.
+            struct DriverLock(Gd<AudioServer>);
+            impl Drop for DriverLock {
+                fn drop(&mut self) {
+                    self.0.unlock();
+                }
+            }
+            {
+                let mut server = AudioServer::singleton();
+                server.lock();
+                let _guard = DriverLock(server);
+                player.stop();
+            }
             player.set_stream(Gd::<AudioStream>::null_arg());
         }
         self.player = None;
@@ -1823,6 +1928,7 @@ impl KokoroAudioManager {
                 max_instances: event.max_instances.max(0) as u32,
                 steal_oldest: event.steal_oldest,
                 spatial: event.spatial,
+                spatial_profile: event.spatial_profile,
                 min_distance: event.min_distance,
                 max_distance: event.max_distance,
                 rolloff: event.rolloff,
@@ -2056,6 +2162,16 @@ impl KokoroAudioManager {
             clips.push(clip);
         }
         let mut definition = EventDefinition::new(data.name.clone(), bus);
+        if let Some(profile) = spatial_profile(data.spatial_profile) {
+            definition.spatial_profile = profile;
+        } else {
+            issues.push(issue(
+                &data.name,
+                "spatial_profile",
+                "unknown spatial profile",
+                "Use 0..5",
+            ));
+        }
         definition.clips = clips;
         definition.rtpc_bindings = data.rtpc_bindings;
         definition.volume = data.volume;

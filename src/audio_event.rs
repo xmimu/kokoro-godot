@@ -1,4 +1,5 @@
 use godot::prelude::*;
+use kokoro::engine::SpatialProfile;
 
 /// Resource describing a Kokoro audio event.
 ///
@@ -53,6 +54,9 @@ pub struct AudioEvent {
     /// Enable 3D spatialization when played at a position or from an emitter.
     #[export]
     pub spatial: bool,
+    /// Spatial rendering preference. Requires a position and a global headphone mode.
+    #[export(enum = (Auto, Pan, Parametric, HrtfLow, HrtfMedium, HrtfHigh))]
+    pub spatial_profile: i64,
     /// Distance at which attenuation starts.
     #[export]
     #[init(val = 1.0)]
@@ -160,6 +164,22 @@ pub struct AudioEvent {
     pub max_virtual_ms: f32,
 }
 
+#[godot_api]
+impl AudioEvent {
+    #[constant]
+    pub const PROFILE_AUTO: i64 = SpatialProfile::Auto as i64;
+    #[constant]
+    pub const PROFILE_PAN: i64 = SpatialProfile::Pan as i64;
+    #[constant]
+    pub const PROFILE_PARAMETRIC: i64 = SpatialProfile::Parametric as i64;
+    #[constant]
+    pub const PROFILE_HRTF_LOW: i64 = SpatialProfile::HrtfLow as i64;
+    #[constant]
+    pub const PROFILE_HRTF_MEDIUM: i64 = SpatialProfile::HrtfMedium as i64;
+    #[constant]
+    pub const PROFILE_HRTF_HIGH: i64 = SpatialProfile::HrtfHigh as i64;
+}
+
 /// Resource grouping a list of [`AudioEvent`]s.
 #[derive(GodotClass)]
 #[class(base=Resource, init)]
@@ -169,4 +189,82 @@ pub struct AudioBank {
     #[export]
     #[init(val = Array::new())]
     pub events: Array<Option<Gd<AudioEvent>>>,
+}
+
+/// A reusable mapping from a global RTPC to a bus fader, filter or send.
+#[derive(GodotClass)]
+#[class(base=Resource, init)]
+pub struct KokoroBusAutomation {
+    base: Base<Resource>,
+    /// Global RTPC name, 1 to 32 UTF-8 bytes.
+    #[export]
+    pub parameter: GString,
+    #[export]
+    #[init(val = GString::from("Master"))]
+    pub bus: GString,
+    #[export(enum = (FilterFrequency, FilterQ, SendGain, Volume))]
+    #[init(val = 3)]
+    pub target: i64,
+    /// Zero-based slot for FilterFrequency and FilterQ.
+    #[export]
+    pub effect_index: i64,
+    /// Destination of an existing route for SendGain.
+    #[export]
+    pub send_to: GString,
+    #[export]
+    #[init(val = Vector2::new(0., 1.))]
+    pub input_range: Vector2,
+    #[export]
+    #[init(val = Vector2::new(0., 1.))]
+    pub output_range: Vector2,
+    #[export(enum = (Linear, Decibels, Logarithmic, Stepped, Power, Hermite))]
+    pub curve: i64,
+    /// Number of intervals for Stepped.
+    #[export]
+    #[init(val = 4)]
+    pub steps: i64,
+    /// Positive power for the normalized input.
+    #[export]
+    #[init(val = 2.)]
+    pub exponent: f32,
+    /// Normalized start and end slopes, each in [0, 3].
+    #[export]
+    pub slopes: Vector2,
+    #[export(enum = (Override, Add, Multiply))]
+    pub mode: i64,
+    #[export]
+    pub priority: i64,
+    #[export]
+    #[init(val = 5.)]
+    pub smoothing_ms: f32,
+}
+
+#[godot_api]
+impl KokoroBusAutomation {
+    #[constant]
+    pub const FILTER_FREQUENCY: i64 = 0;
+    #[constant]
+    pub const FILTER_Q: i64 = 1;
+    #[constant]
+    pub const SEND_GAIN: i64 = 2;
+    #[constant]
+    pub const VOLUME: i64 = 3;
+    #[constant]
+    pub const LINEAR: i64 = 0;
+    #[constant]
+    pub const DECIBELS: i64 = 1;
+    #[constant]
+    pub const LOGARITHMIC: i64 = 2;
+    #[constant]
+    pub const STEPPED: i64 = 3;
+    #[constant]
+    pub const POWER: i64 = 4;
+    #[constant]
+    pub const HERMITE: i64 = 5;
+    #[constant]
+    pub const OVERRIDE: i64 = 0;
+    #[constant]
+    pub const ADD: i64 = 1;
+    #[constant]
+    pub const MULTIPLY: i64 = 2;
 }

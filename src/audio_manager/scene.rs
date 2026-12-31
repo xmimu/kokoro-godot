@@ -1,8 +1,9 @@
 //! Main-thread translation of Godot scene data into Kokoro control calls.
 use super::*;
+use crate::KokoroBusAutomation;
 use godot::classes::file_access::ModeFlags;
-use kokoro::engine::ResamplingQuality;
 use kokoro::engine::{BusRtpcBinding, BusRtpcTarget, BusSendState, MAX_REVERB_ZONES, Occlusion};
+use kokoro::engine::{BusRtpcCurve, BusRtpcMode, ResamplingQuality};
 use kokoro::spatial::{
     BinauralMode, HrirBank, HrirDirection, Listener, MAX_HRIR_DIRECTIONS, MAX_HRIR_TAPS,
     MAX_LISTENERS, ReverbZone, SpatialListener,
@@ -25,23 +26,64 @@ fn bus(c: &EngineControl, name: &str) -> Option<BusId> {
     }
 }
 
-fn target(c: &EngineControl, d: &VarDictionary) -> Option<BusRtpcTarget> {
-    let source = bus(c, &d.get("bus")?.try_to::<String>().ok()?)?;
-    let index = || usize::try_from(d.get("index")?.try_to::<i64>().ok()?).ok();
-    match d.get("kind")?.try_to::<String>().ok()?.as_str() {
-        "frequency" => Some(BusRtpcTarget::FilterFrequency {
-            bus: source,
-            index: index()?,
-        }),
-        "q" => Some(BusRtpcTarget::FilterQ {
-            bus: source,
-            index: index()?,
-        }),
-        "send" => Some(BusRtpcTarget::SendGain {
-            source,
-            target: bus(c, &d.get("target")?.try_to::<String>().ok()?)?,
-        }),
-        _ => None,
+impl KokoroBusAutomation {
+    fn destination(&self, control: &EngineControl) -> Option<BusRtpcTarget> {
+        let source = bus(control, &self.bus.to_string())?;
+        match self.target {
+            Self::FILTER_FREQUENCY => Some(BusRtpcTarget::FilterFrequency {
+                bus: source,
+                index: usize::try_from(self.effect_index).ok()?,
+            }),
+            Self::FILTER_Q => Some(BusRtpcTarget::FilterQ {
+                bus: source,
+                index: usize::try_from(self.effect_index).ok()?,
+            }),
+            Self::SEND_GAIN => Some(BusRtpcTarget::SendGain {
+                source,
+                target: bus(control, &self.send_to.to_string())?,
+            }),
+            Self::VOLUME => Some(BusRtpcTarget::Volume { bus: source }),
+            _ => None,
+        }
+    }
+
+    fn binding(&self, control: &EngineControl) -> Option<BusRtpcBinding> {
+        let curve = match self.curve {
+            Self::LINEAR => BusRtpcCurve::Linear,
+            Self::DECIBELS => BusRtpcCurve::Decibels,
+            Self::LOGARITHMIC => BusRtpcCurve::Logarithmic,
+            Self::STEPPED => BusRtpcCurve::Stepped {
+                steps: u16::try_from(self.steps).ok()?,
+            },
+            Self::POWER => BusRtpcCurve::Power {
+                exponent: self.exponent,
+            },
+            Self::HERMITE => BusRtpcCurve::Hermite {
+                start_slope: self.slopes.x,
+                end_slope: self.slopes.y,
+            },
+            _ => return None,
+        };
+        let mode = match self.mode {
+            Self::OVERRIDE => BusRtpcMode::Override,
+            Self::ADD => BusRtpcMode::Add,
+            Self::MULTIPLY => BusRtpcMode::Multiply,
+            _ => return None,
+        };
+        Some(
+            BusRtpcBinding::new(
+                self.parameter.to_string(),
+                self.destination(control)?,
+                self.input_range.x,
+                self.input_range.y,
+                self.output_range.x,
+                self.output_range.y,
+            )
+            .with_priority(i16::try_from(self.priority).ok()?)
+            .with_curve(curve)
+            .with_mode(mode)
+            .with_smoothing_ms(self.smoothing_ms),
+        )
     }
 }
 
@@ -350,50 +392,42 @@ impl KokoroAudioManager {
         self.occlusion(id, slot, sample_frame, amount, Some(cutoff_hz))
     }
 
+    /// Capture this resource's settings now. Later edits require rebinding.
     #[func]
-    fn bind_bus_rtpc(
-        &self,
-        name: GString,
-        destination: VarDictionary,
-        input: Vector2,
-        output: Vector2,
-        priority: i32,
-    ) -> bool {
-        let Some(c) = &self.control else {
+    fn bind_bus_rtpc(&self, mapping: Option<Gd<KokoroBusAutomation>>) -> bool {
+        let (Some(control), Some(mapping)) = (&self.control, mapping) else {
             return false;
         };
-        let (Some(target), Ok(priority)) = (target(c, &destination), i16::try_from(priority))
-        else {
+        mapping
+            .bind()
+            .binding(control)
+            .is_some_and(|binding| control.bind_bus_rtpc(binding).is_ok())
+    }
+
+    /// Parse the complete batch first, then publish all bindings in one command.
+    #[func]
+    fn bind_bus_rtpcs(&self, mappings: Array<Option<Gd<KokoroBusAutomation>>>) -> bool {
+        let Some(control) = &self.control else {
             return false;
         };
-        report(
-            "bind_bus_rtpc",
-            c.bind_bus_rtpc(
-                BusRtpcBinding::new(
-                    name.to_string(),
-                    target,
-                    input.x,
-                    input.y,
-                    output.x,
-                    output.y,
-                )
-                .with_priority(priority),
-            ),
-        )
+        let bindings: Option<Vec<_>> = mappings
+            .iter_shared()
+            .map(|mapping| mapping?.bind().binding(control))
+            .collect();
+        bindings.is_some_and(|bindings| control.bind_bus_rtpcs(&bindings).is_ok())
     }
 
     #[func]
-    fn unbind_bus_rtpc(&self, name: GString, destination: VarDictionary) -> bool {
-        let Some(c) = &self.control else {
+    fn unbind_bus_rtpc(&self, mapping: Option<Gd<KokoroBusAutomation>>) -> bool {
+        let (Some(control), Some(mapping)) = (&self.control, mapping) else {
             return false;
         };
-        let Some(target) = target(c, &destination) else {
-            return false;
-        };
-        report(
-            "unbind_bus_rtpc",
-            c.unbind_bus_rtpc(&name.to_string(), target),
-        )
+        let mapping = mapping.bind();
+        mapping.destination(control).is_some_and(|target| {
+            control
+                .unbind_bus_rtpc(&mapping.parameter.to_string(), target)
+                .is_ok()
+        })
     }
 
     #[func]

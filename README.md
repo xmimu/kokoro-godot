@@ -20,11 +20,13 @@
 
 然后用 Godot 4.5+ 打开 `demo/project.godot`。
 
-当前集成分支依赖核心 `51fd6b9`，远端可获取该提交后才能直接从新环境构建。本地联调见 [迁移说明](docs/MIGRATION.md#依赖变化)。
+当前集成分支依赖核心 `31b88ed`，远端可获取该提交后才能直接从新环境构建。本地联调见 [迁移说明](docs/MIGRATION.md#依赖变化)。
 
 ## 动态混音与空间音频
 
-Demo 启动时使用普通声像。按 **B** 启用内置 Viking v2 T（44.1 / 48 kHz，其他采样率使用参数化双耳），按 **F** 试听移动声源，按 **H** 关闭双耳或重新启用参数化模型。按 **U** 切换水下低通和混响发送。多声源场景可调用 `AudioManager.enable_adaptive_hrtf(8, 128, 60)`，详见[负载控制与复测](docs/GODOT.md#按负载调整双耳声部)。
+Demo 启动时使用普通声像。按 **B** 启用内置 Viking v2 T（44.1 / 48 kHz，其他采样率使用参数化双耳），按 **F** 试听移动声源，按 **H** 关闭双耳或重新启用参数化模型。按 **U** 切换[水下低通、混响发送和音量](docs/GODOT.md#总线参数自动化)，三条曲线可在 Inspector 中单独编辑。
+
+可按[事件和声部](docs/GODOT.md#事件与声部的空间档位)选择普通声像、参数化双耳、三档 HRTF 或自动模式。多声源场景可调用 `AudioManager.enable_adaptive_hrtf(8, 128, 60)`，详见[负载控制与复测](docs/GODOT.md#按负载调整双耳声部)。
 
 默认插件内含 [Viking v2 数据](https://zenodo.org/records/4160401)，按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 分发。Demo 按 **C** 查看署名。发行产品时请保留[完整声明](addons/kokoro/THIRD_PARTY_NOTICES.txt)，可用 `AudioManager.builtin_hrtf_notice()` 在第三方声明页展示。[接入和导出说明](docs/GODOT.md#内置-viking-v2-t)
 

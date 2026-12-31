@@ -24,7 +24,7 @@ $godot = 'D:/Godot/Godot_v4.8-stable_win64_console.exe'
 & $godot --headless --path demo --import
 if ($LASTEXITCODE -ne 0) { throw "Godot import failed: $LASTEXITCODE" }
 foreach ($driver in 'Dummy', 'WASAPI') {
-    $log = & $godot --display-driver headless --audio-driver $driver --verbose --path demo --max-fps 60 --quit-after 600 -- --smoke-test "--expect-audio-driver=$driver" 2>&1
+    $log = & $godot --display-driver headless --audio-driver $driver --verbose --path demo --max-fps 60 --quit-after 900 -- --smoke-test "--expect-audio-driver=$driver" 2>&1
     $exitCode = $LASTEXITCODE
     $log
     if ($exitCode -ne 0 -or !($log -match '\[SMOKE\] RESULT: PASS')) { throw "Godot $driver failed: $exitCode" }
@@ -189,6 +189,7 @@ for row in issues:
 | `max_instances` | `int` | `0` | 最大并发实例；`0` 不限 |
 | `steal_oldest` | `bool` | `false` | 到达并发上限时抢占最老实例（否则拒绝） |
 | `spatial` | `bool` | `false` | 启用 3D 空间化（需要播放时提供位置或 Emitter） |
+| `spatial_profile` | `int` | `0` | [事件与声部的空间档位](#事件与声部的空间档位)，在 Inspector 下拉菜单选择 |
 | `min_distance` | `float` | `1.0` | 衰减起始距离 |
 | `max_distance` | `float` | `100.0` | 最大距离（超过后静音） |
 | `rolloff` | `float` | `1.0` | Inverse/Exponential 的衰减系数 |
@@ -426,7 +427,7 @@ func _on_shoot() -> void:
 | `8` | 循环 Actor A 的 importance bias（`+40` / `0` / `-40`） |
 | `X` | 销毁/重建 Actor A 的 Audio Object；销毁会停止其所有实例并隐藏可视化标记 |
 | `T` | 两个角色都存在时，清空旧通知，预约同帧脚步。B 在选片时临时使用 `Surface=Sand`，随后恢复 Wood。HUD 显示 B 的拒绝原因，控制台打印导出行数和文件路径 |
-| `U` | 切换 `Depth`，同时驱动 SFX 低通和 Reverb Send。按 `Space` 或 `F` 试听 |
+| `U` | 切换 `Depth`，同时调整 SFX 低通、混响发送和音量。按 `Space` 或 `F` 试听 |
 | `H` | 切换内置参数双耳模型，按 `F` 试听移动声源；非空间背景音乐保持原声道 |
 | `B` | 启用内置 Viking v2 T（44.1 / 48 kHz）或参数化双耳（其他采样率），按 `H` 关闭 |
 | `C` | 查看可滚动、可复制的 HRTF 署名、来源和许可 |
@@ -459,6 +460,14 @@ Kokoro: engine started at 44100 Hz, 2 ch
 - 历史 Godot 4.7.2 环境实测：Dummy 44100 Hz 与 CoreAudio 192000 Hz 均 PASS；时钟推进、`total_plays`、`dropped_commands=0` 均符合预期。
 - 退出前测试会调用 `AudioManager.shutdown()` 并等待 0.1s，避免 Godot 4.7 在全局 Playback 仍活跃时产生 ObjectDB 泄漏警告。
 - 冒烟测试只能验证 PCM/时钟/统计；最终听感与音量平衡请人工试听确认。
+
+### 并发关闭回归
+
+插件构建并导入 Demo 后，在仓库根目录执行 `bash tools/check_shutdown.sh`。可用 `GODOT=/path/to/Godot` 指定程序。[独立脚本](../tools/check_shutdown.gd)只接受 Dummy 驱动，不进入发布 PCK。每次创建新的管理器，确认 64 个定位声部已在混音，再调用 `shutdown()`，共 80 次。
+
+成功需要进程正常退出、日志含 `[SHUTDOWN] PASS iterations=80 voices=64`，并且没有 panic、借用冲突、脚本错误或对象泄漏。[检查脚本](../tools/check_shutdown.sh)会打印日志路径。Godot 可能捕获 Rust panic 后继续执行，因此只看退出码或 PASS 会漏报。
+
+Godot [停止播放时](https://github.com/godotengine/godot/blob/4.5/servers/audio_server.cpp#L1184-L1214)会查询播放状态。为避免在音频线程独占播放对象时并发读取，管理器仅在控制线程调用 `player.stop()` 时持有 [AudioServer 驱动锁](https://docs.godotengine.org/en/4.5/classes/class_audioserver.html#class-audioserver-method-lock)。清除流、触发属性通知和释放资源前就会解锁。`_mix` 没有新增锁或分配。
 
 ### 手动验收步骤
 
@@ -595,14 +604,9 @@ AudioManager.create_bus("Hall", "MusicGroup")
 AudioManager.add_lowpass_effect("Score", 16000.0, 0.7)
 AudioManager.set_bus_send("Score", "Hall", 0.0)
 AudioManager.set_bus_latency_compensation("MusicGroup", 1024)
-var cutoff := {"kind":"frequency", "bus":"Score", "index":0}
-var send := {"kind":"send", "bus":"Score", "target":"Hall"}
-AudioManager.bind_bus_rtpc("Water", cutoff, Vector2(0,1), Vector2(16000,800), 0)
-AudioManager.bind_bus_rtpc("Water", send, Vector2(0,1), Vector2(0,0.6), 0)
-AudioManager.set_rtpc("Water", 1.0)
 ```
 
-- `create_bus(name, parent)` 指定父级。先建组再注册路由到该组的事件，已有 Bus 不能改父级。滤波目标的 `index` 是该 Bus 效果的零基插入顺序；`kind` 还支持 `q`。`bind_bus_rtpc` 最后一个参数是有符号 16 位优先级，同级最近绑定优先。`clear_rtpc("Water")` 清除全局值并保留绑定；`unbind_bus_rtpc("Water", cutoff)` 解除指定映射。对象和实例覆盖只影响 Voice。
+- `create_bus(name, parent)` 指定父级。先建组再注册路由到该组的事件，已有 Bus 不能改父级。可通过[总线参数自动化](#总线参数自动化)同时控制多条路由。
 - `replace_bus_sends([{"source":"Score", "target":"Hall", "gain":0.5}])` 替换**整个引擎**的普通 Send 图；`[]` 清空。`set_bus_effect_bypass("Score", 0, true, 5.0)` 用 5 ms 淡到干声，旁路时效果仍运行。
 - `set_bus_latency_compensation(bus, max_frames)` 默认关闭，1–65536 指定组内最大处理延迟，传 0 撤销。只对齐 Bus 效果声明的固定处理延迟，保留回声、混响预延迟和耳间时差。内置效果当前声明为 0。延迟线每份计划最多 8 MiB，每引擎累计最多 32 MiB；超预算保留原图。变更长度时新延迟线从静音开始。
 - `set_resampling_quality(quality)` 选择实时变速：0 线性、1 均衡（默认）、2 高质量。作用于新旧 PCM 和流式声音，保留游标。首次选择高质量时在控制线程建立约 1.94 MiB 系数表，建议在加载时配置。
@@ -635,6 +639,109 @@ AudioManager.set_hrir(AudioManager.stats().sample_rate, points, 32768)
 ```
 
 方向为监听局部坐标（+X 右、+Y 上、−Z 前）。1–2048 个不同方向，每耳 1–256 个抽头，左右等长，系数绝对值之和每耳最多 16。预算按真实槽上限 × 最长响应计，替换期间保留旧核上限。新旧卷积池暂时共用 Voice 效果内存预算，关闭后暂停中的声音可能推迟回收。`stats().resident_effect_bytes` 可观察变化。
+
+### 总线参数自动化
+
+在 Inspector 新建 `KokoroBusAutomation` 资源，每份描述一个全局参数到一个总线目标的映射。示例可直接打开 Demo 的[低通](../demo/automation/water_cutoff.tres)、[发送](../demo/automation/water_send.tres)和[音量](../demo/automation/water_volume.tres)资源。按 `U` 时，`Depth` 在 70 ms 内把低通从 7 kHz 降至 650 Hz，在 100 ms 内将混响发送从 0.25 提至 0.7，并在 80 ms 内将 SFX 总线衰减 3 dB。再按一次清除该参数，回到当前基础值。
+
+先建立总线、效果及路由。下面的代码接续上文的 `Score` 和 `Hall` 示例。
+
+```gdscript
+var cutoff := KokoroBusAutomation.new()
+cutoff.parameter = "Water"
+cutoff.bus = "Score"
+cutoff.target = KokoroBusAutomation.FILTER_FREQUENCY
+cutoff.effect_index = 0
+cutoff.output_range = Vector2(16000, 800)
+cutoff.curve = KokoroBusAutomation.LOGARITHMIC
+cutoff.smoothing_ms = 70
+
+var send := KokoroBusAutomation.new()
+send.parameter = "Water"
+send.bus = "Score"
+send.target = KokoroBusAutomation.SEND_GAIN
+send.send_to = "Hall"
+send.output_range = Vector2(0, 0.6)
+send.curve = KokoroBusAutomation.HERMITE
+send.slopes = Vector2.ZERO
+var mappings: Array[KokoroBusAutomation] = [cutoff, send]
+if AudioManager.bind_bus_rtpcs(mappings):
+    AudioManager.set_rtpc("Water", 0.75)
+```
+
+- `bind_bus_rtpc(mapping)` 绑定一条。`bind_bus_rtpcs(mappings)` 以一个命令整批提交，任意空元素、无效目标、非法曲线或容量不足都返回 `false` 并保留已有绑定。同一参数和目标重复时，以最后一条为准。绑定时会复制设置，编辑资源后需重新绑定。
+- `set_rtpc(name, value)` 返回提交结果。`clear_rtpc("Water")` 清除全局值并保留映射。`unbind_bus_rtpc(cutoff)` 按资源里的参数名和目标移除映射。对象和实例的参数覆盖只作用于声部，事件的 `rtpc_*` 数组仍用于增益、音高和声像。
+- `parameter` 占 1–32 个 UTF-8 字节。`input_range` 默认为 `Vector2(0, 1)`，端点有限且递增。输入先限幅再归一化到 0–1。`output_range` 允许递减。滤波器按 `effect_index` 从 0 计数，发送必须已存在。
+
+| `target` | 目标和覆盖范围 |
+|---|---|
+| 0 `FILTER_FREQUENCY` | 低通或高通截止频率 20–20000 Hz |
+| 1 `FILTER_Q` | 滤波器 Q 值 0.1–20 |
+| 2 `SEND_GAIN` | 从 `bus` 到 `send_to` 的发送增益 0–16 |
+| 3 `VOLUME`（默认） | 总线推子 0–16，独立于玩家音量 |
+
+| `curve` | 映射 |
+|---|---|
+| 0 `LINEAR`（默认） | 线性 |
+| 1 `DECIBELS` | 在 −120 至 24 dB 之间插值后转线性增益，仅限推子和发送的覆盖或乘法 |
+| 2 `LOGARITHMIC` | 正数端点之间按比例变化 |
+| 3 `STEPPED` | 分成 `steps` 个区间，按区间向下取整，允许 1–65535 |
+| 4 `POWER` | 归一化输入取 `exponent` 次幂，指数必须有限且为正 |
+| 5 `HERMITE` | 三次曲线，`slopes` 的起止切线各为 0–3，默认两端水平 |
+
+同一目标先选 `mode = OVERRIDE`（0，默认）中 `priority` 最高的有效映射，没有覆盖时使用基础值。再累加所有 `ADD`（1）并乘以所有 `MULTIPLY`（2），最终限制到目标范围。加法允许正负目标上限以内的偏移量，乘法允许 0–16 的倍率。优先级范围 −32768 至 32767，同级以最后绑定者优先。所有生效映射中优先级最高的一条决定该目标的平滑时间 `smoothing_ms`，默认为 5，范围 0–60000，0 表示立即改变。最后一条映射失效时按其时间回到当前基础值。
+
+### 大量运动发声点
+
+每次模拟更新可将最多 256 个发声点的位置一起交给 `AudioManager.set_emitter_positions(ids, positions)`。两个数组长度一致，使用 `create_emitter()` 返回的正整数 ID，位置分量必须有限。重复 ID 保留最后一项。已销毁或非法 ID、无效位置、数组长度错误或命令队列容量不足时返回 `false`，整批不生效。控制线程剔除未变化的项，所有变化占一条队列命令。位置更新会清除这些发声点的速度。需要显式 Doppler 速度时使用 `set_emitter_motion`。
+
+```gdscript
+# 创建一次，后续更新时复用两个数组
+var ids := PackedInt64Array()
+var positions := PackedVector3Array()
+
+func add_source(position: Vector3) -> void:
+    var id := AudioManager.create_emitter()
+    if id <= 0:
+        return
+    ids.append(id)
+    positions.append(position)
+    AudioManager.set_emitter_position(id, position)
+    AudioManager.play_event_from_emitter("SFX.Garden", id)
+
+func update_scene() -> void:
+    # 调用前已按 ids 顺序刷新 positions
+    if not AudioManager.set_emitter_positions(ids, positions):
+        push_warning("Could not update source positions")
+```
+
+退出场景时调用 `destroy_emitter(id)` 释放自建发声点。不要再用场景节点对同一批 ID 逐个提交位置。[压力探针](../demo/scripts/hrtf_pressure.gd)包含创建、移动、暂停、恢复、停止及回收的完整示例。
+
+### 事件与声部的空间档位
+
+`AudioEvent.spatial_profile` 设置事件默认档位。全局双耳关闭或声部没有空间位置时，单独选择 HRTF 不会打开卷积。先用 `enable_hrtf`、`enable_adaptive_hrtf` 或自定义双耳库启用全局模式。
+
+| `AudioEvent` 常量 | 行为 |
+|---|---|
+| 0 `PROFILE_AUTO` | 固定声部上限时走高档。自适应模式根据可用名额降至中、低档，随负载恢复 |
+| 1 `PROFILE_PAN` | 普通立体声声像，不占双耳名额 |
+| 2 `PROFILE_PARAMETRIC` | 参数化头部模型。自定义抽头预算太小时退回普通声像 |
+| 3 `PROFILE_HRTF_LOW` | 方向变化时约每 20 ms 更新一次卷积核 |
+| 4 `PROFILE_HRTF_MEDIUM` | 方向变化时约每 10 ms 更新一次卷积核 |
+| 5 `PROFILE_HRTF_HIGH` | 每次渲染段发现方向变化就更新卷积核 |
+
+三档 HRTF 共用所选库的插值方式和完整抽头。中低档遇到超过 30° 的方向跳变、监听权重显著变化或新视角开始可听时会提前更新。普通声像和未获得名额的声部在双耳池工作期间保留输入历史，恢复时可平滑接入延迟较长的响应。使用全局参数化模型时，三档都采用参数化响应。双耳声部受优先级和全局名额约束，超额时过渡到普通声像，切换有 5 ms 渐变。
+
+```gdscript
+# Demo 的 SFX.Garden 事件默认低档。仅这次播放使用高档。
+var voice := AudioManager.play_event_at("SFX.Garden", Vector3.FORWARD, AudioEvent.PROFILE_HRTF_HIGH)
+if voice > 0:
+    AudioManager.set_voice_spatial_profile(voice, AudioEvent.PROFILE_PAN)
+    # 在需要恢复事件设置时调用
+    AudioManager.set_voice_spatial_profile(voice)
+```
+
+`play_event`、`play_event_at`、`play_event_from_emitter`、发声点的 `play_event`、`schedule_event`、`schedule_event_with_policy`、`post_event` 和 `schedule_instance` 均接受可选末参数 `profile`。普通播放后调用 `set_voice_position` 提供位置，同样会使用该档位。省略或传 −1 表示继承事件。显式传 0 选择自动档。播放请求传入非法档位会返回 0。运行中的 `set_voice_spatial_profile(voice, profile)` 用声部句柄，省略档位或传 −1 恢复事件默认值，返回值表示是否成功提交。对象实例请从 `Started` 通知读取 `voice`，避免把实例 ID 当作声部句柄。冒烟测试用低增益脉冲和独立总线电平验证选档、恢复、非法批次回滚、阶梯静音及清除恢复。
 
 ### 内置 Viking v2 T
 
@@ -683,14 +790,14 @@ print(s.binaural_voice_limit, s.binaural_target_percent, s.binaural_render_perce
 | `binaural_target_percent` | 配置的百分比，固定上限与关闭时为 0 |
 | `binaural_render_percent` | 最近完整测量窗的渲染耗时占比，100 表示占满音频周期。未完成窗口、固定上限或关闭时为 0 |
 
-运行以下命令可在 Demo 中检查 128 路运动、暂停至 8 路、再恢复 128 路，每段 3 秒。压力探针默认设 25% 目标，用 `--hrtf-target=60` 复测自适应接口的默认预算。目标范围 10–90。探针只调整 Demo 进程内 Godot 总线的音量。检查活动与暂停声部、丢命令、丢通知、每段主总线信号和关闭回收。`sampled_render_p95_pct` 是主线程抽样的窗口负载 p95。不同机器的上限轨迹可能不同，测试不要求特定降档次数。
+运行以下命令可在 Demo 中检查 128 路运动、暂停至 8 路、再恢复 128 路，每段 3 秒。压力探针默认设 25% 目标，用 `--hrtf-target=60` 复测自适应接口的默认预算。目标范围 10–90。探针只调整 Demo 进程内 Godot 总线的音量。检查活动与暂停声部、丢命令、丢通知、每段主总线信号和关闭回收。位置按模拟帧整批提交，`max_pending` 表示主线程抽样时观察到的最大待处理命令数。`sampled_render_p95_pct` 是主线程抽样的窗口负载 p95。不同机器的上限轨迹可能不同，测试不要求特定降档次数。
 
 ```sh
 godot --headless --path demo --quit-after 2800 -- --hrtf-pressure
 godot --display-driver headless --audio-driver CoreAudio --path demo --quit-after 2800 -- --hrtf-pressure --hrtf-target=60
 ```
 
-[本机导出包复测](RELEASING.md#viking-t-本机复测)记录两档预算、两种驱动下的名额变化和抽样耗时。
+[本机导出包复测](RELEASING.md#混音自动化与空间档位复测)记录两档预算、两种驱动下的名额变化和抽样耗时。
 
 ### 加载编译后的双耳 Bank
 

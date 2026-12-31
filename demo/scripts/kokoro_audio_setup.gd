@@ -42,6 +42,7 @@ func setup(manager: KokoroAudioManager) -> AudioEvent:
 		["res://audio/pickup.wav"],
 		"SFX", true, true, 0, PackedFloat32Array(), 0.5, 1.0, 0, false)
 	garden_event.voice_group = 7
+	garden_event.spatial_profile = AudioEvent.PROFILE_HRTF_LOW
 	garden_event.volume_randomization = 0.0
 	garden_event.pitch_randomization = 0.0
 	garden_event.fade_in_ms = 10.0
@@ -59,8 +60,13 @@ func _configure_bus_effects(manager: KokoroAudioManager) -> void:
 	manager.add_reverb_effect("Reverb", 0.45, 0.6, 0.18, 1.0, 1.0)
 	manager.set_bus_send("SFX", "Reverb", 0.25)
 	manager.add_lowpass_effect("SFX", 7000.0, 0.7)
-	manager.bind_bus_rtpc("Depth", {"kind":"frequency", "bus":"SFX", "index":0}, Vector2(0, 1), Vector2(7000, 650), 0)
-	manager.bind_bus_rtpc("Depth", {"kind":"send", "bus":"SFX", "target":"Reverb"}, Vector2(0, 1), Vector2(0.25, 0.7), 0)
+	var underwater: Array[KokoroBusAutomation] = [
+		preload("res://automation/water_cutoff.tres"),
+		preload("res://automation/water_send.tres"),
+		preload("res://automation/water_volume.tres"),
+	]
+	if not manager.bind_bus_rtpcs(underwater):
+		push_error("Could not bind the underwater bus automation")
 	manager.add_delay_effect("Music", 160.0, 0.2, 0.12)
 	manager.add_chorus_effect("Music", 0.4, 3.0, 14.0, 0.2)
 	manager.set_bus_effect_param("Music", "delay", "mix", 0.15)

@@ -34,7 +34,7 @@ func run(
 		return false
 
 	var shoot_voice: int = manager.play_event("SFX.Shoot")
-	var spatial_voice: int = emitter.play_event("SFX.Spatial")
+	var spatial_voice: int = emitter.play_event("SFX.Spatial", AudioEvent.PROFILE_HRTF_HIGH)
 	print("[SMOKE] shoot_voice=", shoot_voice, " spatial_voice=", spatial_voice)
 	await tree.create_timer(0.4).timeout
 	var stats_sfx: Dictionary = manager.stats()
@@ -160,7 +160,7 @@ func run(
 		ok = false
 	if not manager.set_object_importance(actor, 40) or not manager.set_object_importance(other_actor, -20):
 		ok = false
-	var instance := manager.post_event("SFX.Footstep", actor, emitter.get_emitter_id())
+	var instance := manager.post_event("SFX.Footstep", actor, emitter.get_emitter_id(), AudioEvent.PROFILE_HRTF_MEDIUM)
 	await tree.create_timer(0.15).timeout
 	var scoped_voice := 0
 	voice_event = manager.poll_voice_event()
@@ -213,6 +213,9 @@ func run(
 		print("[SMOKE] FAIL: footstep trace or JSONL export")
 		ok = false
 	manager.set_playback_diagnostics(false)
+	if not await _check_profiles_and_fader(tree, manager):
+		print("[SMOKE] FAIL: spatial profiles or fader automation")
+		ok = false
 	if not await _check_spatial_mix(scene, manager):
 		print("[SMOKE] FAIL: split listeners, zone return or bus automation")
 		ok = false
@@ -233,6 +236,7 @@ func _check_bank(manager: KokoroAudioManager) -> bool:
 	step.clips = PackedStringArray(["res://audio/missing.wav", "res://audio/footstep.wav"])
 	step.bus = "PreflightOnly"
 	step.max_instances = 1
+	step.spatial_profile = 256
 	step.clip_loop_end_frames = PackedInt32Array([0, 999999])
 	step.clip_weights = PackedFloat32Array([1.0])
 	bank.events.append(step)
@@ -244,7 +248,7 @@ func _check_bank(manager: KokoroAudioManager) -> bool:
 			return false
 		fields[row.field] = row
 	print("[SMOKE] bank fields: ", fields.keys())
-	for field in ["events", "clip_weights", "clips", "clip_loop_end_frames", "max_instances"]:
+	for field in ["events", "clip_weights", "clips", "clip_loop_end_frames", "max_instances", "spatial_profile"]:
 		if not fields.has(field):
 			return false
 	if fields.events.event_index != 1 or fields.max_instances.severity != "warning":
@@ -308,6 +312,100 @@ func _check_trace(scene: Node, manager: KokoroAudioManager) -> bool:
 	print("[SMOKE] footsteps: ", pair, " started=", started, " conditions=", rejected, " route_muted=", found, " exported=", count)
 	return found and count == lines.size()
 
+func _check_profiles_and_fader(tree: SceneTree, manager: KokoroAudioManager) -> bool:
+	var emitter := manager.create_emitter()
+	var ids := PackedInt64Array([emitter, emitter])
+	var positions := PackedVector3Array([Vector3.FORWARD, Vector3.RIGHT])
+	if emitter <= 0 or not manager.set_emitter_positions(ids, positions):
+		return false
+	if manager.set_emitter_positions(ids, PackedVector3Array()):
+		return false
+	if manager.set_emitter_positions(PackedInt64Array([emitter, 4294967297]), positions):
+		return false
+	if manager.set_emitter_positions(ids, PackedVector3Array([Vector3.UP, Vector3(NAN, 0, 0)])):
+		return false
+	manager.destroy_emitter(emitter)
+	if manager.set_emitter_positions(ids, positions):
+		return false
+	# Give the measured path a deliberately quiet impulse so the bus meter
+	# distinguishes it from the event's normal stereo pan on the same voice.
+	var event := AudioEvent.new()
+	event.event_name = "SFX.ProfileProbe"
+	event.clips = PackedStringArray(["res://audio/footstep.wav"])
+	event.bus = "ProfileProbe"
+	event.spatial = true
+	event.spatial_profile = AudioEvent.PROFILE_PAN
+	event.attenuation_model = 3
+	event.looping = true
+	# A short repeat avoids sampling the quiet tail in one mode only.
+	event.clip_loop_end_frames = PackedInt32Array([128])
+	var quiet := PackedFloat32Array([0.005])
+	var points := [{"direction":Vector3.FORWARD, "left":quiet, "right":quiet}]
+	if not manager.add_event(event) or not manager.set_hrir(manager.stats().sample_rate, points, 32768):
+		return false
+	if manager.play_event_at(event.event_name, Vector3.FORWARD, 256) != 0:
+		return false
+	if manager.play_event(event.event_name, -2) != 0 or manager.schedule_event(event.event_name, 0, 6) != 0:
+		return false
+	if manager.schedule_event_with_policy(event.event_name, 0, 0, 0, 256) != 0:
+		return false
+	var voice := manager.play_event_at(event.event_name, Vector3.FORWARD, AudioEvent.PROFILE_HRTF_LOW)
+	if voice <= 0 or manager.set_voice_spatial_profile(voice, -2) or manager.set_voice_spatial_profile(0, 1):
+		return false
+	var measured := await _peak_over_window(tree, manager, event.bus)
+	if not manager.set_voice_spatial_profile(voice):
+		return false
+	var pan := await _peak_over_window(tree, manager, event.bus)
+	if measured <= 0 or pan < 20.0 * measured:
+		return false
+	if not manager.set_voice_spatial_profile(voice, AudioEvent.PROFILE_AUTO):
+		return false
+	var automatic := await _peak_over_window(tree, manager, event.bus)
+	if automatic <= 0 or pan < 20.0 * automatic or not manager.set_voice_spatial_profile(voice, -1):
+		return false
+	var gate := KokoroBusAutomation.new()
+	gate.bus = event.bus
+	gate.parameter = "Gate"
+	gate.target = KokoroBusAutomation.VOLUME
+	gate.curve = KokoroBusAutomation.STEPPED
+	gate.steps = 65538
+	gate.mode = KokoroBusAutomation.MULTIPLY
+	gate.smoothing_ms = 0
+	if manager.bind_bus_rtpc(gate):
+		return false
+	gate.steps = 2
+	var offset := KokoroBusAutomation.new()
+	offset.bus = event.bus
+	offset.parameter = "Offset"
+	offset.target = KokoroBusAutomation.VOLUME
+	offset.curve = KokoroBusAutomation.POWER
+	offset.mode = KokoroBusAutomation.ADD
+	offset.exponent = 0
+	var mappings: Array[KokoroBusAutomation] = [gate, offset]
+	if not manager.set_rtpc("Gate", 0.25) or not manager.set_rtpc("Offset", 0.5):
+		return false
+	# Invalid second curve must leave the first mapping unapplied.
+	if manager.bind_bus_rtpcs(mappings):
+		return false
+	var unchanged := await _peak_over_window(tree, manager, event.bus)
+	if not is_equal_approx(unchanged, pan):
+		return false
+	offset.exponent = 2
+	if not manager.bind_bus_rtpcs(mappings):
+		return false
+	var muted := await _peak_over_window(tree, manager, event.bus)
+	if muted != 0 or not manager.clear_rtpc("Gate"):
+		return false
+	var restored := await _peak_over_window(tree, manager, event.bus)
+	print("[SMOKE] profiles measured=", measured, " pan=", pan, " auto=", automatic,
+		" fader=", muted, " restored=", restored)
+	# Clearing the zero multiplier leaves the 0.5² additive term.
+	if not is_equal_approx(restored, pan * 1.25) or not manager.clear_rtpc("Offset"):
+		return false
+	if not manager.unbind_bus_rtpc(gate) or not manager.unbind_bus_rtpc(offset):
+		return false
+	return manager.try_stop(voice) and manager.enable_hrtf(false)
+
 func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	var step := AudioEvent.new()
 	step.event_name = "SFX.RoomProbe"
@@ -340,11 +438,18 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 		return false
 	if manager.replace_bus_sends([{"source":"Room", "target":"Missing", "gain":1}]):
 		return false
-	var send := {"kind":"send", "bus":"Room", "target":"ProbeOut"}
-	var q := {"kind":"q", "bus":"Room", "index":0}
-	if not manager.bind_bus_rtpc("Depth", send, Vector2(0, 1), Vector2(0, 1), 1):
-		return false
-	if not manager.bind_bus_rtpc("Depth", q, Vector2(0, 1), Vector2(0.7, 1.1), 0):
+	var send := KokoroBusAutomation.new()
+	send.bus = "Room"
+	send.parameter = "Depth"
+	send.target = KokoroBusAutomation.SEND_GAIN
+	send.send_to = "ProbeOut"
+	send.priority = 1
+	var q := KokoroBusAutomation.new()
+	q.bus = "Room"
+	q.parameter = "Depth"
+	q.target = KokoroBusAutomation.FILTER_Q
+	q.output_range = Vector2(0.7, 1.1)
+	if not manager.bind_bus_rtpc(send) or not manager.bind_bus_rtpc(q):
 		return false
 	manager.set_rtpc("Depth", 1.0)
 	var zone := {"center":Vector3.ZERO, "inner_radius":3, "outer_radius":5, "send":0.5}
@@ -374,8 +479,8 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	ok = manager.stop_instance(instance) and ok
 	manager.destroy_emitter(id)
 	scene.camera_listener.set_active(true)
-	ok = manager.unbind_bus_rtpc("Depth", send) and ok
-	ok = manager.unbind_bus_rtpc("Depth", q) and ok
+	ok = manager.unbind_bus_rtpc(send) and ok
+	ok = manager.unbind_bus_rtpc(q) and ok
 	ok = manager.replace_bus_sends(routes) and ok
 	ok = manager.set_reverb_zones("Room", []) and ok
 	ok = manager.set_bus_latency_compensation("ProbeGroup", 0) and ok
@@ -484,14 +589,24 @@ func _check_silent_return(tree: SceneTree, manager: KokoroAudioManager) -> float
 	print("[SMOKE] Timed out waiting for fresh ProbeOut meters")
 	return -1.0
 
-# Footsteps have a quiet tail. Check a window of fresh audio blocks rather
-# than sampling one arbitrary block at the end of the loop.
-func _peak_over_window(tree: SceneTree, manager: KokoroAudioManager) -> float:
-	var first := int(manager.stats().block_number)
-	var until := tree.create_timer(0.25)
+# Start after the 5 ms crossfade and sample a full footstep. Slow bank
+# preparation on the previous game frame must not consume this window.
+func _peak_over_window(tree: SceneTree, manager: KokoroAudioManager, bus: String = "ProbeOut") -> float:
+	var initial := manager.stats()
+	var first := int(initial.sample_position) + ceili(0.02 * float(initial.sample_rate))
+	var end := first + ceili(0.22 * float(initial.sample_rate))
+	var deadline := Time.get_ticks_msec() + 1500
 	var peak := 0.0
-	while until.time_left > 0.0:
+	while Time.get_ticks_msec() < deadline:
 		await tree.process_frame
-		if int(manager.stats().block_number) >= first + 3:
-			peak = maxf(peak, float(manager.bus_meter("ProbeOut").get("peak", 0.0)))
-	return peak
+		var frame := int(manager.stats().sample_position)
+		if frame < first:
+			continue
+		var value := float(manager.bus_meter(bus).get("peak", -1.0))
+		if not is_finite(value) or value < 0:
+			return -1.0
+		peak = maxf(peak, value)
+		if frame >= end:
+			return peak
+	print("[SMOKE] Timed out waiting for ", bus)
+	return -1.0
