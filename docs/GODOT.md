@@ -218,7 +218,7 @@ for row in issues:
 - 文件通过 `FileAccess::file_exists` / `FileAccess::get_file_as_bytes` 读取，因此 `res://` 与 `user://` 都可用。
 - **关键**：Godot 默认会把 `.wav/.ogg/.flac` 作为 Resource 导入；导出时 PCK 中只有导入后的 `.sample`，不会有原始音频文件，仅配置 `include_filter="*.wav"` 不足以把原文件打进 PCK。
 - 解决方法：在 Godot 中选中每个音频文件 → **Import 面板 → Import As → `Keep File (exported as is)`** → 点击 **Reimport**（对应 `.import` 文件中 `importer="keep"`）。这样导出时会原样打包原始音频，`FileAccess` 才能读取。Demo 的 `demo/audio/*.wav.import` 已设置为 `importer="keep"`。
-- `demo/export_presets.cfg` 已包含 macOS 导出预设（`include_filter="*.wav"` 作为额外保险，bundle id 为 `com.kokoro.demo`）。
+- macOS 导出预设的 `include_filter="*.wav, *.khrtf"` 同时包含原始 WAV 和双耳 Bank，bundle id 为 `com.kokoro.demo`。
 - `project.godot` 已启用 `rendering/textures/vram_compression/import_etc2_astc=true`；Godot 4.7.2 对 universal / arm64 macOS 导出要求该设置，否则导出会报配置错误。
 - 若使用普通 Import（不是 Keep File）并且仍想让 Kokoro 读取原始文件，需要改用导出插件把原始文件加入 PCK，或把音频放到不参与导入的扩展名/目录中；0.1 Demo 直接采用 Keep File 方案。
 
@@ -427,6 +427,7 @@ func _on_shoot() -> void:
 | `T` | 两个角色都存在时，清空旧通知，预约同帧脚步。B 在选片时临时使用 `Surface=Sand`，随后恢复 Wood。HUD 显示 B 的拒绝原因，控制台打印导出行数和文件路径 |
 | `U` | 切换 `Depth`，同时驱动 SFX 低通和 Reverb Send。按 `Space` 或 `F` 试听 |
 | `H` | 切换内置参数双耳模型，按 `F` 试听移动声源；非空间背景音乐保持原声道 |
+| `B` | 加载与引擎采样率匹配的合成双耳 Bank，按 `H` 关闭。Demo 提供 44.1 和 48 kHz 两份样本 |
 
 ### 自动化冒烟测试
 
@@ -632,6 +633,19 @@ AudioManager.set_hrir(AudioManager.stats().sample_rate, points, 32768)
 ```
 
 方向为监听局部坐标（+X 右、+Y 上、−Z 前）。1–2048 个不同方向，每耳 1–256 个抽头，左右等长，系数绝对值之和每耳最多 16。预算按真实槽上限 × 最长响应计，替换期间保留旧核上限。新旧卷积池暂时共用 Voice 效果内存预算，关闭后暂停中的声音可能推迟回收。`stats().resident_effect_bytes` 可观察变化。
+
+### 加载编译后的双耳 Bank
+
+用核心仓库的 `tools/hrtf/compile_sofa.py` 在离线阶段为各目标混音采样率分别编译，确认数据许可。把 `*.khrtf` 加入导出预设的非资源文件过滤器。主线程的 `load_hrtf_bank` 通过 Godot FileAccess 限长读取项目文件和已打包的 PCK 资源。已有 PackedByteArray 时直接调用 `set_hrtf_bank(bytes, 32768)`。两种调用都会复制校验后的脉冲，返回后可释放原始字节。切换失败时保留已有设置。
+
+```gdscript
+var rate := int(AudioManager.stats().sample_rate)
+var path := "res://audio/axes_%d.khrtf" % rate
+if not AudioManager.load_hrtf_bank(path, 32768):
+    push_warning("Cannot load %s, keeping previous mode" % path)
+```
+
+Demo 只用六个方向的合成脉冲演示接口。安装核心的 `tools/hrtf/requirements.txt` 后可用 `python tools/make_demo_hrtf.py ../kokoro/tools/hrtf/compile_sofa.py` 重建。冒烟测试会尝试错采样率、文件及字节加载，再破坏校验和并请求不存在的文件，核对返回信号、驻留内存和关闭后的回收。在其他采样率下只检查错采样率拒绝并打印跳过原因。
 
 ### 播放诊断和导出
 

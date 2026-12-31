@@ -1,5 +1,6 @@
 //! Main-thread translation of Godot scene data into Kokoro control calls.
 use super::*;
+use godot::classes::file_access::ModeFlags;
 use kokoro::engine::ResamplingQuality;
 use kokoro::engine::{BusRtpcBinding, BusRtpcTarget, BusSendState, MAX_REVERB_ZONES, Occlusion};
 use kokoro::spatial::{
@@ -147,6 +148,41 @@ impl KokoroAudioManager {
         self.control
             .as_ref()
             .is_some_and(|c| report("set_binaural", c.set_binaural_with_budget(mode, budget)))
+    }
+
+    /// Read an offline-compiled .khrtf via Godot's virtual filesystem, including PCKs.
+    #[func]
+    fn load_hrtf_bank(&self, path: GString, tap_budget: i64) -> bool {
+        if self.control.is_none() || tap_budget <= 0 || !FileAccess::file_exists(&path) {
+            return false;
+        }
+        let Some(mut file) = FileAccess::open(&path, ModeFlags::READ) else {
+            return false;
+        };
+        let length = file.get_length();
+        if !(1..=kokoro_hrtf::MAX_BYTES as u64).contains(&length) {
+            return false;
+        }
+        let bytes = file.get_buffer(length as i64);
+        bytes.len() == length as usize && self.set_hrtf_bank(bytes, tap_budget)
+    }
+
+    /// Validate before publication. Neither the input bytes nor the file are retained.
+    #[func]
+    fn set_hrtf_bank(&self, bytes: PackedByteArray, tap_budget: i64) -> bool {
+        let (Some(c), Ok(budget)) = (&self.control, usize::try_from(tap_budget)) else {
+            return false;
+        };
+        let Ok(compiled) = kokoro_hrtf::CompiledHrtf::from_bytes(bytes.as_slice()) else {
+            return false;
+        };
+        if compiled.bank.sample_rate() != c.audio_config().sample_rate {
+            return false;
+        }
+        report(
+            "set_hrtf_bank",
+            c.set_binaural_with_budget(BinauralMode::Hrir(compiled.bank), budget),
+        )
     }
 
     /// Each dictionary contains a listener-local Vector3 and two PackedFloat32Arrays.

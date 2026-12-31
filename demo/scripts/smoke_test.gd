@@ -362,6 +362,7 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	ok = manager.set_hrir(manager.stats().sample_rate, points, 32768) and ok
 	var after_switch := await _peak_over_window(scene.get_tree(), manager)
 	ok = after_switch > 0.0 and ok
+	ok = await _check_hrtf_bank(scene.get_tree(), manager) and ok
 	ok = manager.set_bus_effect_bypass("Room", 0, true, 5.0) and ok
 	ok = manager.clear_rtpc("Depth") and ok
 	await scene.get_tree().create_timer(0.1).timeout
@@ -382,6 +383,31 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	ok = manager.stats().resident_effect_bytes == 0 and ok
 	print("[SMOKE] spatial return peak=", wet, " HRIR=", after_switch, " cleared=", cleared)
 	return ok
+
+func _check_hrtf_bank(tree: SceneTree, manager: KokoroAudioManager) -> bool:
+	var rate := int(manager.stats().sample_rate)
+	var path := "res://audio/axes_%d.khrtf" % rate
+	var mismatch := "res://audio/axes_%d.khrtf" % (44100 if rate == 48000 else 48000)
+	if not FileAccess.file_exists(mismatch) or manager.load_hrtf_bank(mismatch, 32768):
+		return false
+	if rate != 44100 and rate != 48000:
+		print("[SMOKE] No matching synthetic bank for ", rate)
+		return true
+	if not manager.load_hrtf_bank(path, 32768):
+		return false
+	var peak := await _peak_over_window(tree, manager)
+	var bytes := FileAccess.get_file_as_bytes(path)
+	if peak <= 0 or not manager.set_hrtf_bank(bytes, 32768):
+		return false
+	bytes[bytes.size() - 1] ^= 1
+	var before := await _peak_over_window(tree, manager)
+	var resident := int(manager.stats().resident_effect_bytes)
+	if manager.set_hrtf_bank(bytes, 32768) or manager.load_hrtf_bank(path + ".missing", 32768):
+		return false
+	var after := await _peak_over_window(tree, manager)
+	var retained := resident > 0 and resident == int(manager.stats().resident_effect_bytes)
+	print("[SMOKE] HRTF ", rate, " file=", peak, " bytes=", before, " rollback=", after, " retained=", retained)
+	return before > 0 and after > 0 and retained
 
 # Footsteps have a quiet tail. Check a window of fresh audio blocks rather
 # than sampling one arbitrary block at the end of the loop.

@@ -157,6 +157,13 @@ func _unhandled_input(event: InputEvent) -> void:
 			if manager.set_binaural(not headphones, 32768):
 				headphones = not headphones
 				print("[SPATIAL] binaural=", headphones)
+		KEY_B:
+			var path := "res://audio/axes_%d.khrtf" % manager.stats().sample_rate
+			if manager.load_hrtf_bank(path, 32768):
+				headphones = true
+				print("[SPATIAL] using synthetic demo bank ", path)
+			else:
+				push_warning("Could not load %s, keeping the previous headphone mode" % path)
 		KEY_U:
 			underwater = not underwater
 			if underwater:
