@@ -14,8 +14,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 godot = { version = "0.5", features = ["api-4-5"] }
-kokoro = { git = "https://github.com/xmimu/kokoro.git", rev = "2f3310036270cb1c8f025a930f79f7d8df24284e", default-features = false }
-kokoro-hrtf = { git = "https://github.com/xmimu/kokoro.git", rev = "2f3310036270cb1c8f025a930f79f7d8df24284e" }
+kokoro = { git = "https://github.com/xmimu/kokoro.git", rev = "138a346a42c56aacf1c07c34530a1e1991e53746", default-features = false }
+kokoro-hrtf = { git = "https://github.com/xmimu/kokoro.git", rev = "138a346a42c56aacf1c07c34530a1e1991e53746" }
 
 [features]
 default = ["builtin-hrtf"]

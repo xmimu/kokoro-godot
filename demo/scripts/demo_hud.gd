@@ -5,12 +5,14 @@ signal action(key: Key)
 
 const MENU := "res://main.tscn"
 const SCENES := [
-	{"id": "playback", "title": "播放与流式音乐", "detail": "随机音效、循环播放、总线静音", "color": Color("6ce5c5"), "tab": "播放"},
-	{"id": "spatial", "title": "空间定位", "detail": "移动声源、双耳模型、HRTF", "color": Color("82c9ff"), "tab": "空间"},
-	{"id": "objects", "title": "对象与实例", "detail": "脚步材质、参数覆盖、播放追踪", "color": Color("ffa983"), "tab": "对象"},
-	{"id": "mix", "title": "动态混音", "detail": "水下效果、侧链压缩、闪避", "color": Color("bdabff"), "tab": "混音"},
-	{"id": "propagation", "title": "遮挡与透射", "detail": "五射线检测、三频段材质", "color": Color("f4cd77"), "tab": "遮挡"},
-	{"id": "voices", "title": "声部管理", "detail": "虚拟声部、分组与半径限制", "color": Color("ee99ca"), "tab": "声部"},
+	{"id": "playback", "title": "播放与流式音乐", "detail": "音效、循环与静音", "color": Color("6ce5c5"), "tab": "播放"},
+	{"id": "spatial", "title": "空间定位", "detail": "移动、双耳与 HRTF", "color": Color("82c9ff"), "tab": "空间"},
+	{"id": "objects", "title": "对象与实例", "detail": "材质、参数与追踪", "color": Color("ffa983"), "tab": "对象"},
+	{"id": "mix", "title": "动态混音", "detail": "水下、压缩与闪避", "color": Color("bdabff"), "tab": "混音"},
+	{"id": "propagation", "title": "遮挡与透射", "detail": "射线与三频段材质", "color": Color("f4cd77"), "tab": "遮挡"},
+	{"id": "voices", "title": "声部管理", "detail": "虚拟化与半径限制", "color": Color("ee99ca"), "tab": "声部"},
+	{"id": "equalizer", "title": "多段均衡器", "detail": "峰值、低架与高架", "color": Color("b5dd7c"), "tab": "均衡"},
+	{"id": "emission", "title": "指向与空气吸收", "detail": "朝向、距离与频带损耗", "color": Color("84d6e4"), "tab": "指向"},
 ]
 const BG := Color("0c111c")
 const PANEL := Color("172132")
@@ -48,7 +50,7 @@ func build(scene_path: String) -> void:
 	_block(self, Rect2(0, 492, 960, 48), BG)
 	_block(self, Rect2(0, 492, 960, 1), LINE)
 	if scene_index < 0:
-		_label(self, "测试中按 F1 – F6 切换场景，按 Esc 返回菜单", Rect2(32, 493, 580, 46), 14, SUB)
+		_label(self, "测试中按 F1 – F8 切换场景，按 Esc 返回菜单", Rect2(32, 493, 580, 46), 14, SUB)
 	else:
 		stats = _label(self, "", Rect2(32, 493, 605, 46), 14, SUB)
 	_button(self, "C    Viking v2 T  ·  CC BY 4.0  署名", Rect2(650, 500, 278, 32), _show_credits, 14)
@@ -62,11 +64,11 @@ func _build_menu() -> void:
 	add_child(mark)
 	_label(self, "KOKORO     /     AUDIO LAB", Rect2(78, 23, 424, 32), 16, MINT)
 	_label(self, "选择测试场景", Rect2(32, 62, 480, 52), 32)
-	_label(self, "点击卡片或按数字键  1 – 6", Rect2(620, 73, 308, 38), 16, SUB).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_label(self, "点击卡片或按数字键  1 – 8", Rect2(620, 73, 308, 38), 16, SUB).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	for i in SCENES.size():
 		var entry: Dictionary = SCENES[i]
 		var color: Color = entry.color
-		var rect := Rect2(32 + (i % 3) * 304, 136 + (i / 3) * 174, 288, 158)
+		var rect := Rect2(32 + (i % 4) * 227, 136 + (i / 4) * 174, 215, 158)
 		var card := _button(self, "", rect, _switch.bind(i), 16, color)
 		card.name = entry.id
 		var icon := preload("res://scripts/scene_icon.gd").new()
@@ -74,17 +76,17 @@ func _build_menu() -> void:
 		icon.tint = color
 		icon.position = Vector2(22, 19)
 		card.add_child(icon)
-		_label(card, "0%d" % (i + 1), Rect2(236, 18, 36, 32), 18, color)
-		_label(card, entry.title, Rect2(22, 68, 250, 40), 23)
-		_label(card, entry.detail, Rect2(22, 108, 260, 30), 15, SUB)
+		_label(card, "0%d" % (i + 1), Rect2(170, 18, 36, 32), 18, color)
+		_label(card, entry.title, Rect2(20, 68, 183, 40), 22)
+		_label(card, entry.detail, Rect2(20, 108, 185, 30), 15, SUB)
 
 func _build_header() -> void:
 	_block(self, Rect2(0, 0, 960, 74), BG)
 	_button(self, "Esc    返回菜单", Rect2(32, 18, 144, 38), _switch.bind(-1))
 	_label(self, SCENES[scene_index].title, Rect2(196, 13, 190, 48), 23, accent)
 	for i in SCENES.size():
-		var title := "F%d  %s" % [i + 1, SCENES[i].tab]
-		var tab := _button(self, title, Rect2(394 + i * 90, 18, 84, 38), _switch.bind(i), 14, SCENES[i].color)
+		var title := "F%d %s" % [i + 1, SCENES[i].tab]
+		var tab := _button(self, title, Rect2(382 + i * 69, 18, 63, 38), _switch.bind(i), 13, SCENES[i].color)
 		tab.tooltip_text = SCENES[i].title
 		if i == scene_index:
 			tab.add_theme_stylebox_override("normal", _style(accent.darkened(0.74), accent))

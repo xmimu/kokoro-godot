@@ -29,6 +29,14 @@ func _draw() -> void:
 				var y := 9 + i * 9
 				draw_line(Vector2(0, y), Vector2(10, y), tint, 2.5)
 				draw_line(Vector2(25, y), Vector2(35 - i * 3, y), tint, 2.5)
+		6:
+			draw_polyline(PackedVector2Array([Vector2(0, 11), Vector2(8, 11), Vector2(17, 29), Vector2(26, 6), Vector2(36, 6)]), tint, 2.2, true)
+			for point in [Vector2(8, 11), Vector2(17, 29), Vector2(26, 6)]:
+				draw_circle(point, 3, tint)
+		7:
+			draw_circle(Vector2(4, 18), 4, tint)
+			for r in [12, 21, 30]:
+				draw_arc(Vector2(4, 18), r, -0.58, 0.58, 28, tint, 2.4, true)
 		_:
 			var bars := [6, 18, 34, 14, 26, 12, 6] if kind < 0 else [10, 24, 15, 30, 18, 9, 22]
 			for i in bars.size():

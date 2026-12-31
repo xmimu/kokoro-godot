@@ -5,8 +5,11 @@ var voice := 0
 
 func _begin() -> void:
 	setup.add_music(AudioManager)
-	hud.add_child(preload("res://scripts/meters.gd").new())
 	AudioManager.set_rtpc("MusicEnergy", 0.75)
+	_build_display()
+
+func _build_display() -> void:
+	hud.add_child(preload("res://scripts/meters.gd").new())
 
 func _handle(key: Key) -> void:
 	match key:

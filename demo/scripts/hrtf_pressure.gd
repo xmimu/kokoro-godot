@@ -4,9 +4,16 @@ extends RefCounted
 const COUNT := 128
 const FLOOR := 8
 const DEFAULT_TARGET := 25
+const PHASE_MS := 3000
+const SAMPLE_INTERVAL_MS := 15
 
 func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	var target := DEFAULT_TARGET
+	var trace := "--hrtf-trace" in OS.get_cmdline_user_args()
+	var samples: Array[Vector3] = []
+	# Reserve one extra observation for a frame that returns past the deadline.
+	if trace:
+		samples.resize(ceili(float(PHASE_MS) / SAMPLE_INTERVAL_MS) + 1)
 	var fixed := "--hrtf-floor-only" in OS.get_cmdline_user_args()
 	var ceiling := FLOOR if fixed else COUNT
 	print("[HRTF] ceiling=", ceiling)
@@ -66,12 +73,12 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		var above_target := 0
 		var costs: Array[float] = []
 		var initial := int(manager.stats().sample_position)
-		while Time.get_ticks_msec() - start < 3000:
+		while Time.get_ticks_msec() - start < PHASE_MS:
 			await tree.process_frame
 			var now := Time.get_ticks_msec()
 			if now < next:
 				continue
-			next = now + 15
+			next = now + SAMPLE_INTERVAL_MS
 			var stats := manager.stats()
 			if stats.real_voices != COUNT or stats.paused_voices != COUNT - playing:
 				return false
@@ -87,6 +94,8 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 			costs.append(stats.binaural_render_percent)
 			if stats.binaural_render_percent > target:
 				above_target += 1
+			if trace:
+				samples[poses] = Vector3(now - start, stats.binaural_voice_limit, stats.binaural_render_percent)
 			poses += 1
 			var t := float(stats.sample_position) / float(stats.sample_rate)
 			for i in playing:
@@ -98,6 +107,10 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		var end := manager.stats()
 		if end.sample_position <= initial or poses == 0 or peak <= 0.0:
 			return false
+		if trace:
+			for i in poses:
+				var sample := samples[i]
+				print("[HRTF] trace,%s,%d,%d,%.1f" % [phase, sample.x, sample.y, sample.z])
 		costs.sort()
 		var p95 := costs[ceili(poses * 0.95) - 1]
 		print("[HRTF] ", phase, " playing=", playing, " min=", min_limit, " max=", max_limit,

@@ -471,6 +471,43 @@ impl KokoroAudioManager {
         )
         .is_ok()
     }
+    /// One slot for all bands. Return the stable effect index, or -1 on rejection.
+    #[func]
+    fn add_eq_effect(&self, name: GString, bands: VarArray) -> i64 {
+        use kokoro::dsp::{EqBand, EqKind, MAX_EQ_BANDS, ParametricEq};
+        let Some(c) = &self.control else { return -1 };
+        let Some(id) = bus(c, &name.to_string()) else {
+            return -1;
+        };
+        let Some(bands) = rows(&bands, MAX_EQ_BANDS, |d| {
+            let kind = match d
+                .get("kind")?
+                .try_to::<GString>()
+                .ok()?
+                .to_string()
+                .as_str()
+            {
+                "peak" => EqKind::Peak,
+                "low_shelf" => EqKind::LowShelf,
+                "high_shelf" => EqKind::HighShelf,
+                _ => return None,
+            };
+            Some(EqBand {
+                kind,
+                frequency: number(d, "frequency")?,
+                q: number(d, "q")?,
+                gain_db: number(d, "gain_db")?,
+            })
+        }) else {
+            return -1;
+        };
+        let Some(eq) = ParametricEq::new(&bands) else {
+            return -1;
+        };
+        c.add_bus_effect_with_id(id, Box::new(eq))
+            .map_or(-1, |i| i as i64)
+    }
+
     #[func]
     #[allow(clippy::too_many_arguments)]
     fn set_sidechain(
@@ -618,6 +655,53 @@ impl KokoroAudioManager {
                 "set_emitter_motion",
                 c.set_emitter_motion(id, position.to_array(), velocity.to_array()),
             )
+        })
+    }
+
+    /// Half angles in degrees. The source axis is supplied in world space.
+    #[func]
+    fn set_emitter_directivity(
+        &self,
+        id: i64,
+        forward: Vector3,
+        inner_degrees: f32,
+        outer_degrees: f32,
+        outer_gain: f32,
+    ) -> bool {
+        let Some(id) = checked_emitter_id(id) else {
+            return false;
+        };
+        self.control.as_ref().is_some_and(|c| {
+            c.set_emitter_directivity(
+                id,
+                Some(kokoro::engine::Directivity {
+                    forward: forward.to_array(),
+                    inner_degrees,
+                    outer_degrees,
+                    outer_gain,
+                }),
+            )
+            .is_ok()
+        })
+    }
+    #[func]
+    fn clear_emitter_directivity(&self, id: i64) -> bool {
+        let Some(id) = checked_emitter_id(id) else {
+            return false;
+        };
+        self.control
+            .as_ref()
+            .is_some_and(|c| c.set_emitter_directivity(id, None).is_ok())
+    }
+    /// Low, mid and high losses in dB per metre. Vector3.ZERO disables all bands.
+    #[func]
+    fn set_emitter_air_absorption(&self, id: i64, loss_db_per_m: Vector3) -> bool {
+        let Some(id) = checked_emitter_id(id) else {
+            return false;
+        };
+        self.control.as_ref().is_some_and(|c| {
+            c.set_emitter_air_absorption(id, loss_db_per_m.to_array())
+                .is_ok()
         })
     }
 

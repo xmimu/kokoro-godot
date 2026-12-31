@@ -395,7 +395,7 @@ func _on_shoot() -> void:
 
 ### 选择测试场景
 
-运行 `godot --path demo` 进入 [主菜单](../demo/main.tscn)。菜单静音。点击卡片或按数字键 `1–6` 进入对应功能。测试中点击顶部标签或按 `F1–F6` 可直接切换，`Esc` 返回主菜单。使用媒体键的键盘可能需要同时按住 Fn。所有操作都有可点击的按钮。
+运行 `godot --path demo` 进入 [主菜单](../demo/main.tscn)。菜单静音。点击卡片或按数字键 `1–8` 进入对应功能。测试中点击顶部标签或按 `F1–F8` 可直接切换，`Esc` 返回主菜单。使用媒体键的键盘可能需要同时按住 Fn。所有操作都有可点击的按钮。
 
 | 菜单键 / 快捷键 | 独立场景 | 操作 |
 | --- | --- | --- |
@@ -405,6 +405,8 @@ func _on_shoot() -> void:
 | 4 / F4 | [动态混音](../demo/scenes/mix.tscn) | `R` 播放音乐，`Space` 触发音效，`D` 切换闪避、压缩、旁路，`P` 切换峰值或 RMS 检测，`U` 设置或清除水下参数 `Depth` |
 | 5 / F5 | [遮挡与透射](../demo/scenes/propagation.tscn) | `R` 循环、`F` 单次试听，`W` 开合挡板，`M` 更换示例材质。每个物理帧用五条射线检测，显示命中数和低中高频透射率。系数只作演示 |
 | 6 / F6 | [声部管理](../demo/scenes/voices.tscn) | `R` 播放音乐，`V` 强制虚拟化或恢复，`G` 开关三个相邻的 Garden 循环，观察半径限制和实声数 |
+| 7 / F7 | [多段均衡器](../demo/scenes/equalizer.tscn) | `R` 音乐，空格音效，`1/2/3` 选低架、峰值和高架，`Q/A` 加减 3 dB，`F` 频率，`W` 调 Q，`B` 旁路，`X` 三段增益归零 |
+| 8 / F8 | [指向与空气吸收](../demo/scenes/emission.tscn) | `R` 循环，`T` 在 0–180° 间按 45° 旋转，`D` 在定向和全向间切换，`A` 开关空气吸收，`M` 在 5、10、20 米间切换 |
 
 各场景按 `L` 停止全部声音。菜单和测试场景都能按 `C` 查看完整 HRTF 署名，弹窗可滚动、复制。弹窗打开时按 `C` 或 `Esc` 先关闭弹窗。播放、混音和声部场景中的两排柱形图采样自 Music、SFX 总线的峰值表，数值为当前峰值。
 
@@ -417,7 +419,7 @@ godot --headless --path demo --max-fps 60 --quit-after 900 -- --scene-test
 godot --display-driver headless --audio-driver CoreAudio --path demo --max-fps 60 --quit-after 900 -- --scene-test
 ```
 
-[测试脚本](../demo/tests/scene_test.gd) 通过视口发送鼠标和键盘输入，覆盖菜单、功能键、弹窗、场景内数字键、带活动声音和待执行追踪的切换、静音后重新进入、挡板开合以及声部回收。检查进程正常退出且日志含 `[SCENES] RESULT: PASS`，没有脚本错误、panic 或对象泄漏。`--quit-after` 用于限制运行时长，直接强制退出活跃的播放场景会跳过正常的关闭等待。
+[测试脚本](../demo/tests/scene_test.gd) 通过视口发送鼠标和键盘输入，覆盖菜单、功能键、弹窗、场景内数字键、带活动声音和待执行追踪的切换、静音后重新进入、挡板开合、声部回收、EQ 参数与旁路、指向和空气吸收。F8 每次等待切换稳定后再取 450 ms 内的 SFX 总线峰值，对比正面、背面、全向和开启空气吸收后的 20 米输出。检查进程正常退出且日志含 `[SCENES] RESULT: PASS`，没有脚本错误、panic 或对象泄漏。`--quit-after` 用于限制运行时长，直接强制退出活跃的播放场景会跳过正常的关闭等待。
 
 综合验收由 [独立测试场景](../demo/tests/smoke.tscn) 运行，压力测试通过 `--hrtf-pressure` 直接调用探针。两者均不需要在菜单里选场景。
 
@@ -468,6 +470,8 @@ Godot [停止播放时](https://github.com/godotengine/godot/blob/4.5/servers/au
 4. 按 `F4`，先按 `R`，再用空格触发侧链。切换检测模式和水下滤波，观察总线电平。回到 F1，重新播放时音乐应可听。
 5. 按 `F5`，按 `R`、`W`，确认命中数从 0 到 5。切换材质并移开挡板，确认命中数回到 0。
 6. 按 `F6`，以 `R`、`V` 验证虚拟化及恢复，再按 `G` 观察组内最多两个实声。按 `L` 后实声与虚拟声部均回到 0。按 `Esc` 返回菜单，重新进入后计数清零。
+7. 按 `F7`，按 `R` 后选中 `2`，用 `Q/A` 对比中频，`F` 移动频点，`W` 改变带宽。用 `B` 对比原声，按 `X` 将频响恢复到 0 dB。
+8. 按 `F8`，以 `R` 启动声源，连按四次 `T` 将其转至背面。用 `D` 恢复全向，打开 `A`，按两次 `M` 移到 20 米，切换 `A` 对比高频。
 
 ### 导出验证（已完成）
 
@@ -777,6 +781,13 @@ print(s.binaural_voice_limit, s.binaural_target_percent, s.binaural_render_perce
 
 运行以下命令可在 Demo 中检查 128 路运动、暂停至 8 路、再恢复 128 路，每段 3 秒。压力探针默认设 25% 目标，用 `--hrtf-target=60` 复测自适应接口的默认预算。目标范围 10–90。探针只调整 Demo 进程内 Godot 总线的音量。检查活动与暂停声部、丢命令、丢通知、每段主总线信号和关闭回收。位置按模拟帧整批提交，`max_pending` 表示主线程抽样时观察到的最大待处理命令数。`sampled_render_p95_pct` 是主线程抽样的窗口负载 p95。不同机器的上限轨迹可能不同，测试不要求特定降档次数。
 
+加 `--hrtf-trace` 时，主线程在每个阶段结束后输出 `[HRTF] trace,阶段,经过毫秒,双耳上限,负载百分比`。默认关闭。下列命令在 macOS 上记录单轮，再按全阶段、前 500 ms、剩余时段统计。其他平台请替换音频驱动。每个日志只含一轮。汇总工具用全阶段数据核对采样次数、超标次数和 p95，缺失数据会报错。
+
+```sh
+godot --path demo --display-driver headless --audio-driver CoreAudio --max-fps 60 --quit-after 1800 -- --hrtf-pressure --hrtf-target=25 --hrtf-trace > pressure.log 2>&1
+python3 tools/summarize_hrtf_trace.py pressure.log
+```
+
 ```sh
 godot --headless --path demo --quit-after 2800 -- --hrtf-pressure
 godot --display-driver headless --audio-driver CoreAudio --path demo --quit-after 2800 -- --hrtf-pressure --hrtf-target=60
@@ -818,6 +829,33 @@ print(id, " ", AudioManager.instance_status(id), " rows=", count, " ", path)
 - `export_voice_trace(path)` 在调用线程创建新的 `user://*.jsonl` 文件，父目录须已存在。返回写入行数，失败为 −1。路径无效或文件已存在时不会消费通知；写入途中失败时已取出的记录无法恢复。JSONL 使用核心的 `handle`、`instance_id` 对应字典的 `voice`、`instance`，可选字段缺失时为 `null`。一次最多读取一环容量。轮询与导出共享队列，已轮询的记录不会再导出。消费者停顿时可丢通知，用 `stats().dropped_notifications` 和 `instance_status()` 核对。
 
 **性能抽测**：本机 Release 核心，48 kHz、立体声、256 帧、128 路常驻 PCM 循环、256 逻辑槽。20 轮交替开关，每轮预热 100 块后测 1000 块。关闭和开启各 10000 块，渲染 p50 分别为 36.90 / 37.20 µs，p99 为 73.00 / 69.80 µs。单次稳态抽测未包含通知突发、Godot 字典转换或文件 I/O，尾部差异可能来自调度噪声。
+
+## 多段均衡与发声方向
+
+[均衡器场景](../demo/scenes/equalizer.gd) 在 Master 上串联三段均衡和一个保护限幅器。曲线表示限幅前的稳态目标频响，旁路时灰色保留调参结果，亮色显示直通。实际扫频验证见核心仓库的 `kokoro-dsp/examples/eq_sweep.rs`。
+
+```gdscript
+var slot := AudioManager.add_eq_effect("Master", [
+    {"kind": "low_shelf", "frequency": 160, "q": 0.7071, "gain_db": 6},
+    {"kind": "peak", "frequency": 1200, "q": 2, "gain_db": -9},
+    {"kind": "high_shelf", "frequency": 6500, "q": 0.7071, "gain_db": 4},
+])
+if slot >= 0:
+    AudioManager.set_bus_effect_param_at("Master", slot, "b2.gain_db", -3.0)
+    AudioManager.set_bus_effect_bypass("Master", slot, true, 5.0)
+```
+
+`add_eq_effect` 接受 1–8 个完整字典，整组占一个从 0 编号的效果槽，任一项无效时返回 −1。段号从 1 开始，`frequency` 20–20000 Hz（实际最高为采样率的 45%），`q` 0.1–12，`gain_db` −24 至 +24 dB。每段实时更新时交叉淡化 5 ms，0 dB 稳态直通。试听场景将每段限制到 ±12 dB。
+
+[指向场景](../demo/scenes/emission.gd) 关闭常规距离衰减，保持声像居中，只改变发声轴和三频段损耗。一个世界单位按一米计。采用夸大的试听值，实际项目需按环境调节。
+
+```gdscript
+var id := $Source.get_emitter_id()
+AudioManager.set_emitter_directivity(id, Vector3.BACK, 30.0, 120.0, 0.15)
+AudioManager.set_emitter_air_absorption(id, Vector3(0.02, 0.25, 1.0))
+```
+
+发声轴是非零世界向量，声源转动时由宿主更新。内外半角满足 0° ≤ 内角 < 外角 ≤ 180°，锥外线性增益为 0–1。空气损耗按低中高顺序，每带 0–12 dB/m，与材质透射相乘。各监听者按衰减原点单独计算，两项配置在遮挡过期后继续有效。使用 `clear_emitter_directivity(id)` 和 `set_emitter_air_absorption(id, Vector3.ZERO)` 分别关闭。设置失败返回 `false` 并保留上次配置。
 
 ## 作用域参数、动态与性能对照
 

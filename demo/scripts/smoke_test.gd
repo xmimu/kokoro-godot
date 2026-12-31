@@ -360,16 +360,16 @@ func _check_profiles_and_fader(tree: SceneTree, manager: KokoroAudioManager) -> 
 	var voice := manager.play_event_at(event.event_name, Vector3.FORWARD, AudioEvent.PROFILE_HRTF_LOW)
 	if voice <= 0 or manager.set_voice_spatial_profile(voice, -2) or manager.set_voice_spatial_profile(0, 1):
 		return false
-	var measured := await _peak_over_window(tree, manager, event.bus)
+	var measured := await peak_over_window(tree, manager, event.bus)
 	if not manager.set_voice_spatial_profile(voice):
 		return false
-	var pan := await _peak_over_window(tree, manager, event.bus)
+	var pan := await peak_over_window(tree, manager, event.bus)
 	if measured <= 0 or pan < 20.0 * measured:
 		print("[SMOKE] profile contrast measured=", measured, " pan=", pan)
 		return false
 	if not manager.set_voice_spatial_profile(voice, AudioEvent.PROFILE_AUTO):
 		return false
-	var automatic := await _peak_over_window(tree, manager, event.bus)
+	var automatic := await peak_over_window(tree, manager, event.bus)
 	if automatic <= 0 or pan < 20.0 * automatic or not manager.set_voice_spatial_profile(voice, -1):
 		print("[SMOKE] profile override pan=", pan, " auto=", automatic)
 		return false
@@ -397,18 +397,18 @@ func _check_profiles_and_fader(tree: SceneTree, manager: KokoroAudioManager) -> 
 	# Invalid second curve must leave the first mapping unapplied.
 	if manager.bind_bus_rtpcs(mappings):
 		return false
-	var unchanged := await _peak_over_window(tree, manager, event.bus)
+	var unchanged := await peak_over_window(tree, manager, event.bus)
 	if not is_equal_approx(unchanged, pan):
 		print("[SMOKE] failed batch pan=", pan, " after=", unchanged)
 		return false
 	offset.exponent = 2
 	if not manager.bind_bus_rtpcs(mappings):
 		return false
-	var muted := await _peak_over_window(tree, manager, event.bus)
+	var muted := await peak_over_window(tree, manager, event.bus)
 	if muted != 0 or not manager.clear_rtpc("Gate"):
 		print("[SMOKE] fader gate peak=", muted)
 		return false
-	var restored := await _peak_over_window(tree, manager, event.bus)
+	var restored := await peak_over_window(tree, manager, event.bus)
 	print("[SMOKE] profiles measured=", measured, " pan=", pan, " auto=", automatic,
 		" fader=", muted, " restored=", restored)
 	# Clearing the zero multiplier leaves the 0.5² additive term.
@@ -492,13 +492,13 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	ok = manager.set_emitter_occlusion(id, 1, manager.stats().sample_position, 1.0) and ok
 	ok = manager.set_emitter_occlusion_filtered(id, 0, manager.stats().sample_position, 0.2, 1200.0) and ok
 	var instance := manager.post_event(step.event_name, scene.object_demo.actor_a, id)
-	var wet := await _peak_over_window(scene.get_tree(), manager)
+	var wet := await peak_over_window(scene.get_tree(), manager)
 	var parametric_bytes := int(manager.stats().resident_effect_bytes)
 	ok = instance > 0 and wet > 0.0 and ok
 	var points := [{"direction":Vector3.FORWARD, "left":PackedFloat32Array([1.0, 0.0]), "right":PackedFloat32Array([0.0, 0.5])}]
 	ok = not manager.set_hrir(0, points, 32768) and ok
 	ok = manager.set_hrir(manager.stats().sample_rate, points, 32768) and ok
-	var after_switch := await _peak_over_window(scene.get_tree(), manager)
+	var after_switch := await peak_over_window(scene.get_tree(), manager)
 	ok = after_switch > 0.0 and ok
 	ok = await _check_hrtf_bank(scene.get_tree(), manager, parametric_bytes) and ok
 	ok = manager.set_bus_effect_bypass("Room", 0, true, 5.0) and ok
@@ -534,7 +534,7 @@ func _check_hrtf_bank(tree: SceneTree, manager: KokoroAudioManager, parametric_b
 			return false
 	if not manager.enable_hrtf(true):
 		return false
-	var measured_peak := await _peak_over_window(tree, manager)
+	var measured_peak := await peak_over_window(tree, manager)
 	var measured_bytes := int(manager.stats().resident_effect_bytes)
 	var bank_bytes := measured_bytes - parametric_bytes
 	print("[SMOKE] Built-in ", rate, " peak=", measured_peak, " resident=", measured_bytes, " bank=", bank_bytes)
@@ -548,13 +548,13 @@ func _check_hrtf_bank(tree: SceneTree, manager: KokoroAudioManager, parametric_b
 		return false
 	if manager.enable_hrtf(true, 0) or manager.enable_hrtf(true, 129):
 		return false
-	if not manager.enable_hrtf(true, 32) or await _peak_over_window(tree, manager) <= 0:
+	if not manager.enable_hrtf(true, 32) or await peak_over_window(tree, manager) <= 0:
 		return false
 	if manager.stats().binaural_voice_limit != 32 or manager.stats().binaural_target_percent != 0:
 		return false
 	if manager.stats().resident_effect_bytes != measured_bytes:
 		return false
-	if not manager.enable_adaptive_hrtf() or await _peak_over_window(tree, manager) <= 0:
+	if not manager.enable_adaptive_hrtf() or await peak_over_window(tree, manager) <= 0:
 		return false
 	if manager.enable_adaptive_hrtf(9, 8, 50) or manager.enable_adaptive_hrtf(1, 8, 316):
 		return false
@@ -578,17 +578,17 @@ func _check_hrtf_bank(tree: SceneTree, manager: KokoroAudioManager, parametric_b
 		return true
 	if not manager.load_hrtf_bank(path, 32768):
 		return false
-	var peak := await _peak_over_window(tree, manager)
+	var peak := await peak_over_window(tree, manager)
 	var nearest_bytes := int(manager.stats().resident_effect_bytes)
 	var bytes := FileAccess.get_file_as_bytes(path)
 	if peak <= 0 or not manager.set_hrtf_bank(bytes, 32768, true):
 		return false
 	bytes[bytes.size() - 1] ^= 1
-	var before := await _peak_over_window(tree, manager)
+	var before := await peak_over_window(tree, manager)
 	var resident := int(manager.stats().resident_effect_bytes)
 	if manager.set_hrtf_bank(bytes, 32768) or manager.load_hrtf_bank(path + ".missing", 32768):
 		return false
-	var after := await _peak_over_window(tree, manager)
+	var after := await peak_over_window(tree, manager)
 	var retained := resident > nearest_bytes and resident == int(manager.stats().resident_effect_bytes)
 	print("[SMOKE] HRTF ", rate, " nearest=", peak, " bilinear=", before, " rollback=", after, " retained=", retained)
 	return before > 0 and after > 0 and retained
@@ -621,12 +621,12 @@ func _check_silent_return(tree: SceneTree, manager: KokoroAudioManager) -> float
 # Submission may miss a block already in flight. Allow for that block,
 # the 5 ms crossfade and one full peak meter block (at most 512 frames
 # each in KokoroAudioManager). At 48 kHz, 20 ms alone can sample the fade.
-func _peak_over_window(tree: SceneTree, manager: KokoroAudioManager, bus: String = "ProbeOut") -> float:
+static func peak_over_window(tree: SceneTree, manager: KokoroAudioManager, bus: String = "ProbeOut", seconds := 0.22) -> float:
 	var initial := manager.stats()
 	var rate := float(initial.sample_rate)
 	var settle := maxi(ceili(0.02 * rate), 2 * 512 + ceili(0.005 * rate))
 	var first := int(initial.sample_position) + settle
-	var end := first + ceili(0.22 * rate)
+	var end := first + ceili(seconds * rate)
 	var deadline := Time.get_ticks_msec() + 1500
 	var peak := 0.0
 	while Time.get_ticks_msec() < deadline:

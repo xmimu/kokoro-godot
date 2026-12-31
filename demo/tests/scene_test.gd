@@ -2,6 +2,7 @@ extends Node
 ## Runs beside the current scene so the same probe can navigate through real reloads.
 
 const Hud := preload("res://scripts/demo_hud.gd")
+const Probe := preload("res://scripts/smoke_test.gd")
 var ok := true
 
 func _ready() -> void:
@@ -77,6 +78,42 @@ func _ready() -> void:
 		_key(KEY_L)
 		await get_tree().create_timer(0.25).timeout
 		_check(AudioManager.stats().active_voices == 0, "stop all")
+	if await _go(KEY_F7, 6):
+		var eq = get_tree().current_scene
+		_check(eq.slot == 0, "one master EQ slot")
+		_check(AudioManager.add_eq_effect("Master", [eq.bands[0], {"kind": "bad"}]) == -1, "reject partial EQ chain")
+		var invalid: Dictionary = eq.bands[1].duplicate()
+		invalid.q = 0.0
+		_check(AudioManager.add_eq_effect("Master", [invalid]) == -1, "reject invalid Q")
+		for key in [KEY_R, KEY_SPACE, KEY_1, KEY_Q, KEY_F, KEY_W]:
+			_key(key)
+		var low: Dictionary = eq.bands[0]
+		_check(low.gain_db == 9 and low.frequency == 320 and low.q == 1, "edit shelf")
+		_check(await Probe.peak_over_window(get_tree(), AudioManager, "Master") > 0, "EQ passes audio")
+		_key(KEY_B)
+		_check(eq.bypassed, "bypass EQ")
+		_key(KEY_X)
+		for band in eq.bands:
+			_check(band.gain_db == 0, "reset EQ")
+	if await _go(KEY_F8, 7):
+		var emission = get_tree().current_scene
+		var id: int = emission.get_node("Source").get_emitter_id()
+		_check(not AudioManager.set_emitter_directivity(id, Vector3.ZERO, 30, 110, 0.1), "reject invalid axis")
+		_check(not AudioManager.set_emitter_air_absorption(id, Vector3(-1, 0, 0)), "reject negative loss")
+		_key(KEY_R)
+		var front := await Probe.peak_over_window(get_tree(), AudioManager, "SFX", 0.45)
+		for i in 4:
+			_key(KEY_T)
+		var rear := await Probe.peak_over_window(get_tree(), AudioManager, "SFX", 0.45)
+		_key(KEY_D)
+		var omni := await Probe.peak_over_window(get_tree(), AudioManager, "SFX", 0.45)
+		_key(KEY_A)
+		_key(KEY_M)
+		_key(KEY_M)
+		var far := await Probe.peak_over_window(get_tree(), AudioManager, "SFX", 0.45)
+		print("[SCENES] front=", front, " rear=", rear, " omni=", omni, " air20m=", far)
+		_check(rear > 0 and rear < front * 0.35 and omni > rear * 3, "cone and omni output")
+		_check(emission.air and emission.distance == 2 and far > 0 and far < omni, "air loss at 20 m")
 	_click(Vector2(424, 36))
 	if await _at(0):
 		_check(not get_tree().current_scene.muted and not get_tree().current_scene.automatic, "re-entry resets state")
