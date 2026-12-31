@@ -48,3 +48,5 @@ jobs:
           ./"$godot" --headless --path demo --import
           ./"$godot" --headless --path demo -- --smoke-test | tee smoke.log
           grep -Fq '[SMOKE] RESULT: PASS' smoke.log
+          ./"$godot" --headless --path demo --quit-after 2800 -- --hrtf-pressure | tee pressure.log
+          grep -Fq '[HRTF] RESULT: PASS' pressure.log

@@ -396,10 +396,20 @@ func _check_hrtf_bank(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		return false
 	if not manager.enable_hrtf(true, 32) or await _peak_over_window(tree, manager) <= 0:
 		return false
+	if manager.stats().binaural_voice_limit != 32 or manager.stats().binaural_target_percent != 0:
+		return false
+	if not manager.enable_adaptive_hrtf() or await _peak_over_window(tree, manager) <= 0:
+		return false
+	if manager.enable_adaptive_hrtf(9, 8, 50) or manager.enable_adaptive_hrtf(1, 8, 316):
+		return false
+	var adaptive := manager.stats()
+	if adaptive.binaural_target_percent != 60 or adaptive.binaural_voice_limit not in range(8, 129):
+		return false
+	print("[SMOKE] Adaptive limit=", adaptive.binaural_voice_limit, " render=", adaptive.binaural_render_percent)
 	if measured_peak <= 0 or not manager.enable_hrtf(false):
 		return false
 	await tree.create_timer(0.15).timeout
-	if manager.stats().resident_effect_bytes != 0:
+	if manager.stats().resident_effect_bytes != 0 or manager.stats().binaural_voice_limit != 0:
 		return false
 	if rate in [44100, 48000] and measured_bytes < 710 * 256 * 8:
 		return false

@@ -12,6 +12,7 @@
 | 0.6.2 仰角圈插值 | 核心 commit `f46100999c1bd863c3d206aca49ff8073be98fb8` | macOS arm64 Godot 4.7.2 导出包通过 Dummy 44.1 kHz、CoreAudio 48 kHz。测试从文件最近邻切到字节插值，确认索引计费、替换失败回滚与关闭回收 |
 | 0.6.2 内置 KEMAR | 核心 commit `4a76cbcea1dac2eff5f2668b7a2dc986617cc669` | macOS arm64 Godot 4.7.2 导出包在 Dummy 44.1 kHz 和 CoreAudio 48 kHz 通过。PCK 可读取署名，启用后效果驻留 2,262,528 字节，关闭后回收。仅短时冒烟测试 |
 | 0.6.2 双耳声部上限 | 核心 commit `b7fb5c48f479f5c34cc77af597b4742444cc954a` | macOS arm64 Godot 4.7.2 导出包在 Dummy 44.1 kHz、CoreAudio 48 kHz 通过。覆盖默认启用、32 路上限切换、非法值拒绝、署名和关闭回收。启用后效果驻留 2,263,552 字节。128 路负载数据来自核心离线测试 |
+| 0.6.2 自适应双耳 | 核心 commit `4d3b9ebd9a332374df8daf29b004fca4a655154a` | macOS arm64 Godot 4.7.2 导出包通过 Dummy 44.1 kHz、CoreAudio 48 kHz 的冒烟与 128 路运动压力测试。覆盖固定、自适应、非法替换、署名和关闭回收，见[本机复测](#自适应双耳本机复测) |
 
 - 适配器包版本仍为 `0.3.0`，与核心发布独立。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
 - `7e55d82` 集成时的 Windows Release DLL SHA-256 为 `960abe2535630f5a8d8ff9ad25725755ceeead057e7bc36c45b9209e84665a41`。当时已对本地 ZIP 解包复测。
@@ -53,6 +54,19 @@ addons/kokoro/
 - 打 tag（如 `v0.3.0`）时附上 checksums，并在干净临时工程里用发布包执行一次 `--import` 与 `--smoke-test`。
 - 面向 Godot Asset Library 发布时，将 `addons/kokoro/` 作为 zip 的根目录结构打包。
 
+## 自适应双耳本机复测
+
+在 Apple M5 Pro、macOS 27.2.1、Rust 1.98.0 上使用本地 Git 核心提交构建 Release。三项适配器测试、严格 Clippy、格式检查、裁剪内置数据的构建均通过。将包含 MIT KEMAR 及署名的 arm64 插件 ZIP 解压到新的 Demo 副本，预写扩展清单，导入及 Dummy 冒烟通过。动态库 SHA-256 为 `3c1150dfa9e60d750ffefcc633a59b3fa3e35640f6ef4906dcb17f2509f9a756`。这是本地验证包，未构建通用二进制或公证。
+
+导出包的 `--hrtf-pressure` 使用 8–128 个双耳名额和 25% 目标，三个阶段各 3 秒。下表按 128 路运动、暂停至 8 路、恢复 128 路的顺序列出。名额表示下一块的上限，在轻载阶段可高于正在播放的声源数。
+
+| 驱动与采样率 | 各阶段末名额 | 主线程抽样的窗口负载 p95 |
+|---|---:|---:|
+| Dummy 44.1 kHz | 22 / 43 / 24 | 22.2% / 6.4% / 22.8% |
+| CoreAudio 48 kHz | 16 / 35 / 14 | 26.7% / 10.8% / 26.1% |
+
+两种驱动均验证主总线每段有信号、声部和暂停数正确、无丢命令或通知、停止并关闭双耳后回收。主线程抽样不能代表所有音频块的最坏耗时。核心的 30 分钟静音长测是独立设备探针结果，Godot 导出包本轮仅短测。
+
 ## 当前自动化状态
 
-- [CI](../.github/workflows/ci.yml) 在 Linux、macOS、Windows 使用锁定依赖运行适配器单测并构建插件，Linux 另跑 Godot 4.5.1 的导入和 Dummy 冒烟测试。Windows WASAPI、macOS CoreAudio、跨平台制品组装和发布仍需单独执行。
+- [CI](../.github/workflows/ci.yml) 在 Linux、macOS、Windows 使用锁定依赖运行适配器单测并构建插件，Linux 另跑 Godot 4.5.1 的导入、Dummy 冒烟和 128 路压力测试。Windows WASAPI、macOS CoreAudio、跨平台制品组装和发布仍需单独执行。

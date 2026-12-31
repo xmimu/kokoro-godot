@@ -47,6 +47,17 @@ var headphones := false
 
 func _ready() -> void:
 	manager = get_node("/root/AudioManager")
+	if "--hrtf-pressure" in OS.get_cmdline_user_args():
+		set_process(false)
+		set_process_unhandled_input(false)
+		AudioServer.set_bus_volume_db(0, -80.0)
+		var probe := preload("res://scripts/hrtf_pressure.gd").new()
+		var ok: bool = await probe.run(get_tree(), manager)
+		print("[HRTF] RESULT: ", "PASS" if ok else "FAIL")
+		manager.shutdown()
+		await get_tree().create_timer(0.1).timeout
+		get_tree().quit(0 if ok else 1)
+		return
 	var audio_setup := AudioSetup.new()
 	var music_event: AudioEvent = audio_setup.setup(manager)
 

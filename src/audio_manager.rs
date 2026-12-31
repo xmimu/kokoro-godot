@@ -901,6 +901,13 @@ impl KokoroAudioManager {
         };
         let stats = control.stats();
         let diagnostics = control.voice_management_diagnostics();
+        let ears = control.binaural_stats();
+        dict.set("binaural_voice_limit", i64::from(ears.voice_limit));
+        dict.set("binaural_target_percent", i64::from(ears.target_percent));
+        dict.set(
+            "binaural_render_percent",
+            f64::from(ears.render_permille) / 10.,
+        );
         dict.set("active_voices", stats.active_voices as i64);
         dict.set("scheduled_voices", stats.scheduled_voices as i64);
         dict.set("late_plays", stats.late_plays as i64);

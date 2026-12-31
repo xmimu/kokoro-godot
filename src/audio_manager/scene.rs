@@ -160,8 +160,36 @@ impl KokoroAudioManager {
         if !(1..=128).contains(&voice_limit) {
             return false;
         }
+        self.install_hrtf(voice_limit as usize, None)
+    }
+
+    /// Adjust the number of headphone voices to measured mixer time.
+    /// Turn off with enable_hrtf(false). Fixed limits never read the clock.
+    #[func]
+    fn enable_adaptive_hrtf(
+        &self,
+        #[opt(default = 8)] min_voices: i64,
+        #[opt(default = 128)] max_voices: i64,
+        #[opt(default = 60)] target_percent: i64,
+    ) -> bool {
+        if !(1..=128).contains(&max_voices)
+            || !(1..=max_voices).contains(&min_voices)
+            || !(10..=90).contains(&target_percent)
+        {
+            return false;
+        }
+        self.install_hrtf(
+            max_voices as usize,
+            Some((min_voices as usize, target_percent as u8)),
+        )
+    }
+
+    fn install_hrtf(&self, limit: usize, adaptive: Option<(usize, u8)>) -> bool {
         #[cfg(not(feature = "builtin-hrtf"))]
-        return false;
+        {
+            let _ = (limit, adaptive);
+            false
+        }
         #[cfg(feature = "builtin-hrtf")]
         {
             let Some(control) = &self.control else {
@@ -170,14 +198,18 @@ impl KokoroAudioManager {
             let Ok(mode) = kokoro_hrtf::builtin_mode(control.audio_config().sample_rate) else {
                 return false;
             };
-            report(
-                "enable_hrtf",
-                control.set_binaural_with_voice_limit(
-                    mode,
-                    kokoro::engine::DEFAULT_BINAURAL_TAP_BUDGET,
-                    voice_limit as usize,
-                ),
-            )
+            let budget = kokoro::engine::DEFAULT_BINAURAL_TAP_BUDGET;
+            if let Some((floor, target)) = adaptive {
+                report(
+                    "enable_adaptive_hrtf",
+                    control.set_adaptive_binaural(mode, budget, floor, limit, target),
+                )
+            } else {
+                report(
+                    "enable_hrtf",
+                    control.set_binaural_with_voice_limit(mode, budget, limit),
+                )
+            }
         }
     }
 

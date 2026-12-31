@@ -648,6 +648,35 @@ if not AudioManager.enable_hrtf(true):
 
 数据已嵌入动态库，游戏无需额外的 SOFA、Python 或 KEMAR 文件。发行时将[作者与论文引用](../addons/kokoro/THIRD_PARTY_NOTICES.txt)加入用户可见的第三方声明。若从 PCK 展示原文，将 `addons/kokoro/THIRD_PARTY_NOTICES.txt` 加入非资源导出过滤器。Demo 已配置并在冒烟测试中检查该文件。
 
+### 按负载调整双耳声部
+
+在主线程启用一次，调用成功后从后续渲染块读取统计值。启动时仍使用普通声像。`enable_hrtf(true, 32)` 保持固定上限，不采集渲染耗时。
+
+```gdscript
+if not AudioManager.enable_adaptive_hrtf(8, 128, 60):
+    push_warning("Adaptive HRTF unavailable")
+
+# 在稍后的 UI 刷新中读取
+var s := AudioManager.stats()
+print(s.binaural_voice_limit, s.binaural_target_percent, s.binaural_render_percent)
+```
+
+三个默认参数依次为最少名额 8、最多名额 128、目标耗时百分比 60。要求 `1 ≤ 最少 ≤ 最多 ≤ 128`，目标 10–90。内置数据、采样率选择、控制侧预算和署名与固定模式一致。可以用 `enable_hrtf(false)` 关闭。未编入内置数据或参数非法时返回 `false`，不改变当前模式。
+
+按约 10 ms 的音频窗口测量 Kokoro 混音器耗时。连续两个窗口超出目标后，按当前上限和活跃需求的较小值保留约四分之三名额。连续 0.5 秒不高于目标的 70% 后，增加当前名额的八分之一，向上取整。两种调整都受上下限约束。保留高优先级声源，其他声音在 5 ms 内过渡到普通声像。应用的帧时间、Godot 其他音效和设备调度不在计时内。目标值不能保证每块准时返回。
+
+| `stats()` 字段 | 含义 |
+|---|---|
+| `binaural_voice_limit` | 下一渲染块可用名额，关闭时为 0，不代表当前卷积总数 |
+| `binaural_target_percent` | 配置的百分比，固定上限与关闭时为 0 |
+| `binaural_render_percent` | 最近完整测量窗的渲染耗时占比，100 表示占满音频周期。未完成窗口、固定上限或关闭时为 0 |
+
+运行以下命令可在 Demo 中检查 128 路运动、暂停至 8 路、再恢复 128 路，每段 3 秒。探针设 25% 目标，只调整 Demo 进程内 Godot 总线的音量。检查活动与暂停声部、丢命令、丢通知、每段主总线信号和关闭回收。`sampled_render_p95_pct` 是主线程抽样的窗口负载 p95。不同机器的上限轨迹可能不同，测试不要求特定降档次数。
+
+```sh
+godot --headless --path demo --quit-after 2800 -- --hrtf-pressure
+```
+
 ### 加载编译后的双耳 Bank
 
 用核心仓库的 `tools/hrtf/compile_sofa.py` 在离线阶段为各目标混音采样率分别编译，确认数据许可。把 `*.khrtf` 加入导出预设的非资源文件过滤器。主线程的 `load_hrtf_bank` 通过 Godot FileAccess 限长读取项目文件和已打包的 PCK 资源。已有 PackedByteArray 时直接调用 `set_hrtf_bank(bytes, 32768)`。两种调用都会复制校验后的脉冲，返回后可释放原始字节。切换失败时保留已有设置。
