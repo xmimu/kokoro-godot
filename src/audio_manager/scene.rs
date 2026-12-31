@@ -153,9 +153,12 @@ impl KokoroAudioManager {
     /// Prepare the embedded KEMAR bank on the main thread, or use the
     /// parametric model at other rates. False disables all headphone modes.
     #[func]
-    fn enable_hrtf(&self, enabled: bool) -> bool {
+    fn enable_hrtf(&self, enabled: bool, #[opt(default = 128)] voice_limit: i64) -> bool {
         if !enabled {
             return self.set_binaural(false, 0);
+        }
+        if !(1..=128).contains(&voice_limit) {
+            return false;
         }
         #[cfg(not(feature = "builtin-hrtf"))]
         return false;
@@ -167,7 +170,14 @@ impl KokoroAudioManager {
             let Ok(mode) = kokoro_hrtf::builtin_mode(control.audio_config().sample_rate) else {
                 return false;
             };
-            report("enable_hrtf", control.set_binaural(mode))
+            report(
+                "enable_hrtf",
+                control.set_binaural_with_voice_limit(
+                    mode,
+                    kokoro::engine::DEFAULT_BINAURAL_TAP_BUDGET,
+                    voice_limit as usize,
+                ),
+            )
         }
     }
 

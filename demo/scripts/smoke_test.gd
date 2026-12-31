@@ -392,6 +392,10 @@ func _check_hrtf_bank(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	var measured_peak := await _peak_over_window(tree, manager)
 	var measured_bytes := int(manager.stats().resident_effect_bytes)
 	print("[SMOKE] Built-in ", rate, " peak=", measured_peak, " resident=", measured_bytes)
+	if manager.enable_hrtf(true, 0) or manager.enable_hrtf(true, 129):
+		return false
+	if not manager.enable_hrtf(true, 32) or await _peak_over_window(tree, manager) <= 0:
+		return false
 	if measured_peak <= 0 or not manager.enable_hrtf(false):
 		return false
 	await tree.create_timer(0.15).timeout

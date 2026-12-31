@@ -644,7 +644,7 @@ if not AudioManager.enable_hrtf(true):
 # 关闭任意双耳模式时调用 AudioManager.enable_hrtf(false)
 ```
 
-44.1 / 48 kHz 使用时间对齐双线性插值，其他采样率用参数化双耳。默认预算 32768 抽头对，支持最多 128 个真实声部。命令提交失败返回 false，保留原设置。使用 `cargo build --locked --release --no-default-features` 可裁剪两份内置数据，此时启用返回 false，外部 Bank 与参数化接口仍可用。
+44.1 / 48 kHz 使用时间对齐双线性插值，其他采样率用参数化双耳。默认预算 32768 抽头对，支持最多 128 个真实声部。可选第二个参数限制同时使用双耳的定位声部，例如 `AudioManager.enable_hrtf(true, 32)`。范围为 1–128，默认 128。超出上限时优先保留高优先级声部，同优先级按物理槽顺序分配，其余声部继续以普通立体声播放。名额释放后自动恢复，切换时有 5 ms 渐变。尾音和渐变期间的瞬时工作量可能超过该上限。上限不改变池内存或抽头预算。命令提交失败返回 false，保留原设置。使用 `cargo build --locked --release --no-default-features` 可裁剪两份内置数据，此时启用返回 false，外部 Bank 与参数化接口仍可用。
 
 数据已嵌入动态库，游戏无需额外的 SOFA、Python 或 KEMAR 文件。发行时将[作者与论文引用](../addons/kokoro/THIRD_PARTY_NOTICES.txt)加入用户可见的第三方声明。若从 PCK 展示原文，将 `addons/kokoro/THIRD_PARTY_NOTICES.txt` 加入非资源导出过滤器。Demo 已配置并在冒烟测试中检查该文件。
 

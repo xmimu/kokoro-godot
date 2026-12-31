@@ -11,6 +11,7 @@
 | 0.6.1 双耳 Bank | 核心 commit `b60232e1ade112babd932de747d09e8b6d1664fe` | macOS arm64 Godot 4.7.2。Demo 以 Dummy 在 44.1 / 48 kHz 通过，导出包以 Dummy 44.1 kHz 及 CoreAudio 48 kHz 通过。合成数据覆盖文件、字节和无效替换，尚未做耳机听评或设备长测 |
 | 0.6.2 仰角圈插值 | 核心 commit `f46100999c1bd863c3d206aca49ff8073be98fb8` | macOS arm64 Godot 4.7.2 导出包通过 Dummy 44.1 kHz、CoreAudio 48 kHz。测试从文件最近邻切到字节插值，确认索引计费、替换失败回滚与关闭回收 |
 | 0.6.2 内置 KEMAR | 核心 commit `4a76cbcea1dac2eff5f2668b7a2dc986617cc669` | macOS arm64 Godot 4.7.2 导出包在 Dummy 44.1 kHz 和 CoreAudio 48 kHz 通过。PCK 可读取署名，启用后效果驻留 2,262,528 字节，关闭后回收。仅短时冒烟测试 |
+| 0.6.2 双耳声部上限 | 核心 commit `b7fb5c48f479f5c34cc77af597b4742444cc954a` | macOS arm64 Godot 4.7.2 导出包在 Dummy 44.1 kHz、CoreAudio 48 kHz 通过。覆盖默认启用、32 路上限切换、非法值拒绝、署名和关闭回收。启用后效果驻留 2,263,552 字节。128 路负载数据来自核心离线测试 |
 
 - 适配器包版本仍为 `0.3.0`，与核心发布独立。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
 - `7e55d82` 集成时的 Windows Release DLL SHA-256 为 `960abe2535630f5a8d8ff9ad25725755ceeead057e7bc36c45b9209e84665a41`。当时已对本地 ZIP 解包复测。
