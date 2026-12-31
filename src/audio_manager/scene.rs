@@ -18,6 +18,42 @@ fn number(d: &VarDictionary, key: &str) -> Option<f32> {
     }
 }
 
+pub(super) fn voice_shape(d: &VarDictionary, b: RtpcBinding) -> Option<RtpcBinding> {
+    let int = |k: &str, default: i64| d.get(k).map_or(Some(default), |v| v.try_to::<i64>().ok());
+    let curve = match int("curve", 0)? {
+        0 => BusRtpcCurve::Linear,
+        1 => BusRtpcCurve::Decibels,
+        2 => BusRtpcCurve::Logarithmic,
+        3 => BusRtpcCurve::Stepped {
+            steps: int("steps", 0)?.try_into().ok()?,
+        },
+        4 => BusRtpcCurve::Power {
+            exponent: number(d, "exponent")?,
+        },
+        5 => BusRtpcCurve::Hermite {
+            start_slope: number(d, "start_slope")?,
+            end_slope: number(d, "end_slope")?,
+        },
+        _ => return None,
+    };
+    let mode = match int("mode", 0)? {
+        0 => BusRtpcMode::Override,
+        1 => BusRtpcMode::Add,
+        2 => BusRtpcMode::Multiply,
+        _ => return None,
+    };
+    Some(
+        b.with_curve(curve)
+            .with_mode(mode)
+            .with_priority(int("priority", 0)?.try_into().ok()?)
+            .with_smoothing_ms(if d.contains_key("smoothing_ms") {
+                number(d, "smoothing_ms")?
+            } else {
+                5.
+            }),
+    )
+}
+
 fn bus(c: &EngineControl, name: &str) -> Option<BusId> {
     if name.is_empty() {
         Some(BusId::MASTER)
@@ -393,6 +429,99 @@ impl KokoroAudioManager {
     }
 
     /// Capture this resource's settings now. Later edits require rebinding.
+    #[func]
+    fn set_parameters(&self, scope: i32, id: Variant, values: VarDictionary) -> bool {
+        use kokoro::engine::ParameterScope::*;
+        let Some(c) = &self.control else { return false };
+        let numeric = || u64::try_from(id.try_to::<i64>().ok()?).ok();
+        let Some(target) = (match scope {
+            0 => id
+                .try_to::<GString>()
+                .ok()
+                .and_then(|s| c.event_id(&s.to_string()))
+                .map(Event),
+            1 => numeric().map(|i| Object(AudioObjectId(i))),
+            2 => numeric().map(|i| Instance(EventInstanceId(i))),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let mut entries = Vec::new();
+        for (k, v) in values.iter_shared() {
+            let Ok(name) = k.try_to::<GString>() else {
+                return false;
+            };
+            let name = name.to_string();
+            let value = if v.is_nil() {
+                None
+            } else {
+                let Some(x) = number(&values, &name) else {
+                    return false;
+                };
+                Some(x)
+            };
+            entries.push((name, value));
+        }
+        c.set_parameters(
+            target,
+            &entries
+                .iter()
+                .map(|(n, v)| (n.as_str(), *v))
+                .collect::<Vec<_>>(),
+        )
+        .is_ok()
+    }
+    #[func]
+    #[allow(clippy::too_many_arguments)]
+    fn set_sidechain(
+        &self,
+        target: GString,
+        source: GString,
+        threshold_db: f32,
+        ratio_or_depth_db: f32,
+        duck: bool,
+        rms_ms: f32,
+        times_ms: Vector3,
+    ) -> bool {
+        use kokoro::engine::{Detector, Dynamics, Sidechain};
+        let Some(c) = &self.control else { return false };
+        let Some(target) = bus(c, &target.to_string()) else {
+            return false;
+        };
+        if source.is_empty() {
+            return c.set_sidechain(target, None).is_ok();
+        }
+        let Some(source) = bus(c, &source.to_string()) else {
+            return false;
+        };
+        let detector = if rms_ms == 0. {
+            Detector::Peak
+        } else {
+            Detector::Rms { window_ms: rms_ms }
+        };
+        let dynamics = if duck {
+            Dynamics::Duck {
+                depth_db: ratio_or_depth_db,
+            }
+        } else {
+            Dynamics::Compress {
+                ratio: ratio_or_depth_db,
+            }
+        };
+        c.set_sidechain(
+            target,
+            Some(Sidechain {
+                source,
+                detector,
+                dynamics,
+                threshold_db,
+                attack_ms: times_ms.x,
+                hold_ms: times_ms.y,
+                release_ms: times_ms.z,
+            }),
+        )
+        .is_ok()
+    }
     #[func]
     fn bind_bus_rtpc(&self, mapping: Option<Gd<KokoroBusAutomation>>) -> bool {
         let (Some(control), Some(mapping)) = (&self.control, mapping) else {

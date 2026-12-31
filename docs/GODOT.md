@@ -833,3 +833,16 @@ print(id, " ", AudioManager.instance_status(id), " rows=", count, " ", path)
 - `export_voice_trace(path)` 在调用线程创建新的 `user://*.jsonl` 文件，父目录须已存在。返回写入行数，失败为 −1。路径无效或文件已存在时不会消费通知；写入途中失败时已取出的记录无法恢复。JSONL 使用核心的 `handle`、`instance_id` 对应字典的 `voice`、`instance`，可选字段缺失时为 `null`。一次最多读取一环容量。轮询与导出共享队列，已轮询的记录不会再导出。消费者停顿时可丢通知，用 `stats().dropped_notifications` 和 `instance_status()` 核对。
 
 **性能抽测**：本机 Release 核心，48 kHz、立体声、256 帧、128 路常驻 PCM 循环、256 逻辑槽。20 轮交替开关，每轮预热 100 块后测 1000 块。关闭和开启各 10000 块，渲染 p50 分别为 36.90 / 37.20 µs，p99 为 73.00 / 69.80 µs。单次稳态抽测未包含通知突发、Godot 字典转换或文件 I/O，尾部差异可能来自调度噪声。
+
+## 作用域参数、动态与性能对照
+
+`AudioEvent.rtpc_options` 留空或按 rtpc_parameters 对齐，每项为 Dictionary。curve 0–5 依次为线性、dB、对数、阶梯（steps）、幂（exponent）、Hermite（start_slope、end_slope），mode 0–2 为覆盖、加、乘。priority 默认 0，smoothing_ms 默认 5。缺失参数退出合成。按名称依次查实例、对象、事件和全局。事件替换从空值开始。
+
+```gdscript
+manager.set_parameters(0, "SFX.ActorLoop", {"Speed": 0.6})
+manager.set_parameters(1, actor, {"Speed": 0.8})
+manager.set_parameters(2, instance, {"Speed": null})
+manager.set_sidechain("Music", "SFX", -22, 4, true, 8, Vector3(8, 45, 120))
+```
+
+批量传 null 清除。事件和实例必须有对应绑定。侧链依次传目标、源、阈值 dB、压缩比或闪避深度 dB、是否闪避、RMS 毫秒（零选峰值）、启动保持释放毫秒。源为空字符串断开。源静音或被 Solo 排除后按零检测。压测加 `--hrtf-floor-only` 固定 8 路双耳上限，保留负载测量与 128 路播放。

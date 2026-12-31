@@ -187,6 +187,7 @@ fn read_bindings(event: &AudioEvent, issues: &mut Vec<BankDiagnostic>) -> Vec<Rt
     let output_min = event.rtpc_output_min.as_slice();
     let output_max = event.rtpc_output_max.as_slice();
     for (field, len) in [
+        ("rtpc_options", event.rtpc_options.len()),
         ("rtpc_targets", targets.len()),
         ("rtpc_input_min", input_min.len()),
         ("rtpc_input_max", input_max.len()),
@@ -219,14 +220,26 @@ fn read_bindings(event: &AudioEvent, issues: &mut Vec<BankDiagnostic>) -> Vec<Rt
                 Some(2) => RtpcTarget::Pan,
                 _ => RtpcTarget::Gain,
             };
-            RtpcBinding::new(
+            let binding = RtpcBinding::new(
                 name.to_string(),
                 target,
                 input_min.get(i).copied().unwrap_or(0.),
                 input_max.get(i).copied().unwrap_or(1.),
                 output_min.get(i).copied().unwrap_or(0.),
                 output_max.get(i).copied().unwrap_or(1.),
-            )
+            );
+            if let Some(d) = event.rtpc_options.get(i) {
+                if let Some(b) = scene::voice_shape(&d, binding.clone()) {
+                    return b;
+                }
+                issues.push(issue(
+                    &event.event_name.to_string(),
+                    "rtpc_options",
+                    "invalid curve options",
+                    "Check curve, mode and argument types",
+                ));
+            }
+            binding
         })
         .collect()
 }

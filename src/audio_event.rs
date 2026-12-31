@@ -143,6 +143,9 @@ pub struct AudioEvent {
     #[export]
     #[init(val = PackedFloat32Array::default())]
     pub rtpc_output_max: PackedFloat32Array,
+    /// Optional per-binding curve, mode, priority and smoothing options.
+    #[export]
+    pub rtpc_options: Array<VarDictionary>,
     /// Optional Voice Management group id (`-1` = no group).
     #[export]
     #[init(val = -1)]

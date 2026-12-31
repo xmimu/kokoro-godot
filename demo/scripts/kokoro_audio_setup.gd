@@ -36,6 +36,7 @@ func setup(manager: KokoroAudioManager) -> AudioEvent:
 	actor_loop_event.volume_randomization = 0.0
 	actor_loop_event.pitch_randomization = 0.0
 	_add_rtpc(actor_loop_event, "Speed", 1, 0.0, 1.0, 0.75, 1.25)
+	actor_loop_event.rtpc_options = [{"curve": 2, "smoothing_ms": 30.0}]
 	manager.add_event(actor_loop_event)
 	var garden_event := _make_event(
 		"SFX.Garden",
@@ -52,9 +53,12 @@ func setup(manager: KokoroAudioManager) -> AudioEvent:
 	_configure_bus_effects(manager)
 	manager.set_switch("Surface", GLOBAL_SURFACE)
 	manager.set_rtpc("Speed", GLOBAL_SPEED)
+	manager.set_parameters(0, "SFX.ActorLoop", {"Speed": GLOBAL_SPEED})
 	return music_event
 
 func _configure_bus_effects(manager: KokoroAudioManager) -> void:
+	if not manager.set_sidechain("Music", "SFX", -22.0, 4.0, true, 8.0, Vector3(8, 45, 120)):
+		push_error("Could not install music ducking")
 	manager.add_limiter_effect("Master", 0.95)
 	manager.add_compressor_effect("Master", -14.0, 3.0, 8.0, 150.0)
 	manager.add_reverb_effect("Reverb", 0.45, 0.6, 0.18, 1.0, 1.0)

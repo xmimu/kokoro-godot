@@ -161,6 +161,8 @@ func run(
 	if not manager.set_object_importance(actor, 40) or not manager.set_object_importance(other_actor, -20):
 		ok = false
 	var instance := manager.post_event("SFX.Footstep", actor, emitter.get_emitter_id(), AudioEvent.PROFILE_HRTF_MEDIUM)
+	if instance == 0 or not manager.set_instance_parameter(instance, "Speed", 1.0) or not manager.clear_instance_parameter(instance, "Speed"):
+		ok = false
 	await tree.create_timer(0.15).timeout
 	var scoped_voice := 0
 	voice_event = manager.poll_voice_event()
@@ -170,8 +172,6 @@ func run(
 		voice_event = manager.poll_voice_event()
 	if scoped_voice <= 0:
 		print("[SMOKE] FAIL: missing scoped voice notification")
-		ok = false
-	if instance == 0 or not manager.set_instance_parameter(instance, "Speed", 1.0) or not manager.clear_instance_parameter(instance, "Speed"):
 		ok = false
 	if not manager.clear_object_switch(other_actor, "Surface") or not manager.clear_object_rtpc(other_actor, "Speed"):
 		ok = false
@@ -192,6 +192,14 @@ func run(
 		print("[SMOKE] FAIL: duplicate object loop not rejected")
 		ok = false
 	if not manager.set_instance_parameter(loop_instance, "Speed", 0.9) or not manager.clear_instance_parameter(loop_instance, "Speed"):
+		ok = false
+	if manager.set_parameters(2, loop_instance, {"Speed": 0.9, "missing": 1.0}):
+		ok = false
+	if not manager.set_parameters(2, loop_instance, {"Speed": null}):
+		ok = false
+	if not manager.set_parameters(0, "SFX.ActorLoop", {"Speed": null}):
+		ok = false
+	if manager.set_sidechain("SFX", "Music", -22, 4, true, 8, Vector3.ZERO):
 		ok = false
 	if not manager.stop_instance(loop_instance):
 		ok = false

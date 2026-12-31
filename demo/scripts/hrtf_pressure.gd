@@ -7,6 +7,9 @@ const DEFAULT_TARGET := 25
 
 func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	var target := DEFAULT_TARGET
+	var fixed := "--hrtf-floor-only" in OS.get_cmdline_user_args()
+	var ceiling := FLOOR if fixed else COUNT
+	print("[HRTF] ceiling=", ceiling)
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--hrtf-target="):
 			var value := arg.trim_prefix("--hrtf-target=")
@@ -23,7 +26,7 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	event.min_distance = 1.0
 	event.max_distance = 24.0
 	event.max_instances = 0
-	if not manager.add_event(event) or not manager.enable_adaptive_hrtf(FLOOR, COUNT, target):
+	if not manager.add_event(event) or not manager.enable_adaptive_hrtf(FLOOR, ceiling, target):
 		return false
 	var emitters := PackedInt64Array()
 	var positions := PackedVector3Array()
@@ -98,7 +101,7 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 			" end=", end.binaural_voice_limit, " poses=", poses, " max_pending=", max_pending, " peak=", peak, " sampled_render_p95_pct=", p95)
 		if end.dropped_commands != 0 or p95 <= 0.0:
 			return false
-		if min_limit < FLOOR or max_limit > COUNT or end.dropped_notifications != 0:
+		if min_limit < FLOOR or max_limit > ceiling or end.dropped_notifications != 0:
 			return false
 	for h in handles:
 		if not manager.try_stop(h):
