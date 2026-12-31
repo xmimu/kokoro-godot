@@ -1,6 +1,6 @@
 extends RefCounted
 
-const HUD_FONT_SIZE := 36
+const HUD_FONT_SIZE := 26
 
 var label: Label
 
@@ -47,10 +47,10 @@ func update(
 			"on" if bool(object_state.get("actor_a_override", false)) else "off",
 		]
 	label.text = (
-		"Kokoro Audio Demo\n"
+		"Kokoro Audio Demo\nKEMAR HRTF · Gardner & Martin (1995)\n"
 		+ "Space shoot F spatial M mute L stop\n"
 		+ "R music V virtual X destroy/recreate actor\n"
-		+ "G garden T trace U water H binaural B bank\n"
+		+ "G garden T trace U water H binaural B HRTF\n"
 		+ "1 A step 2 B step 3 surface 4 speed\n"
 		+ "5 loop 6 override 7 clear 8 importance\n"
 		+ actor_a_line + "\n"

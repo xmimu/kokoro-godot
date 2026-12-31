@@ -218,7 +218,7 @@ for row in issues:
 - 文件通过 `FileAccess::file_exists` / `FileAccess::get_file_as_bytes` 读取，因此 `res://` 与 `user://` 都可用。
 - **关键**：Godot 默认会把 `.wav/.ogg/.flac` 作为 Resource 导入；导出时 PCK 中只有导入后的 `.sample`，不会有原始音频文件，仅配置 `include_filter="*.wav"` 不足以把原文件打进 PCK。
 - 解决方法：在 Godot 中选中每个音频文件 → **Import 面板 → Import As → `Keep File (exported as is)`** → 点击 **Reimport**（对应 `.import` 文件中 `importer="keep"`）。这样导出时会原样打包原始音频，`FileAccess` 才能读取。Demo 的 `demo/audio/*.wav.import` 已设置为 `importer="keep"`。
-- macOS 导出预设的 `include_filter="*.wav, *.khrtf"` 同时包含原始 WAV 和双耳 Bank，bundle id 为 `com.kokoro.demo`。
+- macOS 预设导出原始 WAV、合成测试 Bank 和插件第三方声明，bundle id 为 `com.kokoro.demo`。
 - `project.godot` 已启用 `rendering/textures/vram_compression/import_etc2_astc=true`；Godot 4.7.2 对 universal / arm64 macOS 导出要求该设置，否则导出会报配置错误。
 - 若使用普通 Import（不是 Keep File）并且仍想让 Kokoro 读取原始文件，需要改用导出插件把原始文件加入 PCK，或把音频放到不参与导入的扩展名/目录中；0.1 Demo 直接采用 Keep File 方案。
 
@@ -427,7 +427,7 @@ func _on_shoot() -> void:
 | `T` | 两个角色都存在时，清空旧通知，预约同帧脚步。B 在选片时临时使用 `Surface=Sand`，随后恢复 Wood。HUD 显示 B 的拒绝原因，控制台打印导出行数和文件路径 |
 | `U` | 切换 `Depth`，同时驱动 SFX 低通和 Reverb Send。按 `Space` 或 `F` 试听 |
 | `H` | 切换内置参数双耳模型，按 `F` 试听移动声源；非空间背景音乐保持原声道 |
-| `B` | 加载与引擎采样率匹配的合成双耳 Bank，按 `H` 关闭。Demo 提供 44.1 和 48 kHz 两份样本 |
+| `B` | 启用内置 KEMAR（44.1 / 48 kHz）或参数化双耳（其他采样率），按 `H` 关闭 |
 
 ### 自动化冒烟测试
 
@@ -634,6 +634,20 @@ AudioManager.set_hrir(AudioManager.stats().sample_rate, points, 32768)
 
 方向为监听局部坐标（+X 右、+Y 上、−Z 前）。1–2048 个不同方向，每耳 1–256 个抽头，左右等长，系数绝对值之和每耳最多 16。预算按真实槽上限 × 最长响应计，替换期间保留旧核上限。新旧卷积池暂时共用 Voice 效果内存预算，关闭后暂停中的声音可能推迟回收。`stats().resident_effect_bytes` 可观察变化。
 
+### 内置 KEMAR
+
+默认插件包含 MIT KEMAR Normal Pinna 的 710 个方向，每耳 256 个抽头。引擎启动时双耳关闭。主线程在需要切换时调用一次，避免逐帧重复建库。
+
+```gdscript
+if not AudioManager.enable_hrtf(true):
+    push_warning("Cannot enable headphone rendering")
+# 关闭任意双耳模式时调用 AudioManager.enable_hrtf(false)
+```
+
+44.1 / 48 kHz 使用时间对齐双线性插值，其他采样率用参数化双耳。默认预算 32768 抽头对，支持最多 128 个真实声部。命令提交失败返回 false，保留原设置。使用 `cargo build --locked --release --no-default-features` 可裁剪两份内置数据，此时启用返回 false，外部 Bank 与参数化接口仍可用。
+
+数据已嵌入动态库，游戏无需额外的 SOFA、Python 或 KEMAR 文件。发行时将[作者与论文引用](../addons/kokoro/THIRD_PARTY_NOTICES.txt)加入用户可见的第三方声明。若从 PCK 展示原文，将 `addons/kokoro/THIRD_PARTY_NOTICES.txt` 加入非资源导出过滤器。Demo 已配置并在冒烟测试中检查该文件。
+
 ### 加载编译后的双耳 Bank
 
 用核心仓库的 `tools/hrtf/compile_sofa.py` 在离线阶段为各目标混音采样率分别编译，确认数据许可。把 `*.khrtf` 加入导出预设的非资源文件过滤器。主线程的 `load_hrtf_bank` 通过 Godot FileAccess 限长读取项目文件和已打包的 PCK 资源。已有 PackedByteArray 时直接调用 `set_hrtf_bank(bytes, 32768)`。两种调用都会复制校验后的脉冲，返回后可释放原始字节。切换失败时保留已有设置。
@@ -647,7 +661,7 @@ if not AudioManager.load_hrtf_bank(path, 32768, true):
 
 第三个参数 `bilinear` 默认为 `false`，按最近方向选取脉冲。设为 `true` 会在主线程预建仰角圈索引，按逐耳到达时间对齐相邻方位，再做双线性插值。字节接口也可调用 `set_hrtf_bank(bytes, 32768, true)`。每个非极点仰角圈至少需要三个方向，最大方位间隔 180°。不满足条件时返回 `false` 并保留当前设置。核心仓库 `docs/HRTF.md` 记录了水平与垂直留出结果，稀疏仰角仍有误差。
 
-Demo 只用六个方向的合成脉冲演示接口。安装核心的 `tools/hrtf/requirements.txt` 后可用 `python tools/make_demo_hrtf.py ../kokoro/tools/hrtf/compile_sofa.py` 重建。冒烟测试会尝试错采样率、文件及字节加载，再破坏校验和并请求不存在的文件，核对返回信号、驻留内存和关闭后的回收。在其他采样率下只检查错采样率拒绝并打印跳过原因。
+Demo 另用六方向合成脉冲测试外部加载接口。安装核心的 `tools/hrtf/requirements.txt` 后可用 `python tools/make_demo_hrtf.py ../kokoro/tools/hrtf/compile_sofa.py` 重建。冒烟测试会尝试错采样率、文件及字节加载，再破坏校验和并请求不存在的文件，核对返回信号、驻留内存和关闭后的回收。其他采样率检查参数化降级及错采样率拒绝，跳过合成库成功路径。
 
 ### 播放诊断和导出
 

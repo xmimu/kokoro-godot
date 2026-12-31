@@ -18,6 +18,7 @@ extends Node3D
 ##   G      - play 3 overlapping SFX.Garden loops to show max-within-radius
 ##   T      - schedule two footsteps, then export the trace to user://
 ##   U      - toggle underwater SFX filtering and reverb send
+##   B      - enable KEMAR or the parametric fallback
 ##   H      - toggle the synthetic headphone model
 
 const AudioSetup := preload("res://scripts/kokoro_audio_setup.gd")
@@ -158,12 +159,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				headphones = not headphones
 				print("[SPATIAL] binaural=", headphones)
 		KEY_B:
-			var path := "res://audio/axes_%d.khrtf" % manager.stats().sample_rate
-			if manager.load_hrtf_bank(path, 32768, true):
+			if manager.enable_hrtf(true):
 				headphones = true
-				print("[SPATIAL] using synthetic demo bank ", path)
+				var rate := int(manager.stats().sample_rate)
+				print("[SPATIAL] ", "MIT KEMAR" if rate in [44100, 48000] else "Parametric", " ", rate)
 			else:
-				push_warning("Could not load %s, keeping the previous headphone mode" % path)
+				push_warning("Could not enable built-in HRTF, keeping previous mode")
 		KEY_U:
 			underwater = not underwater
 			if underwater:

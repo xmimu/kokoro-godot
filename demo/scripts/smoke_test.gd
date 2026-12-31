@@ -377,7 +377,7 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	ok = manager.set_reverb_zones("Room", []) and ok
 	ok = manager.set_bus_latency_compensation("ProbeGroup", 0) and ok
 	ok = manager.set_resampling_quality(1) and ok
-	ok = manager.set_binaural(false, 0) and ok
+	ok = manager.enable_hrtf(false) and ok
 	await scene.get_tree().create_timer(0.15).timeout
 	ok = manager.instance_status(instance).get("state") == "Finished" and ok
 	ok = manager.stats().resident_effect_bytes == 0 and ok
@@ -386,6 +386,19 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 
 func _check_hrtf_bank(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	var rate := int(manager.stats().sample_rate)
+	var notice := FileAccess.get_file_as_string("res://addons/kokoro/THIRD_PARTY_NOTICES.txt")
+	if not notice.contains("Gardner and K. D. Martin (1995)") or not manager.enable_hrtf(true):
+		return false
+	var measured_peak := await _peak_over_window(tree, manager)
+	var measured_bytes := int(manager.stats().resident_effect_bytes)
+	print("[SMOKE] Built-in ", rate, " peak=", measured_peak, " resident=", measured_bytes)
+	if measured_peak <= 0 or not manager.enable_hrtf(false):
+		return false
+	await tree.create_timer(0.15).timeout
+	if manager.stats().resident_effect_bytes != 0:
+		return false
+	if rate in [44100, 48000] and measured_bytes < 710 * 256 * 8:
+		return false
 	var path := "res://audio/axes_%d.khrtf" % rate
 	var mismatch := "res://audio/axes_%d.khrtf" % (44100 if rate == 48000 else 48000)
 	if not FileAccess.file_exists(mismatch) or manager.load_hrtf_bank(mismatch, 32768):

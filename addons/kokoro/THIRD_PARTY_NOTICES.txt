@@ -1,0 +1,12 @@
+MIT KEMAR HRTF data (normal pinna)
+Copyright 1994 MIT Media Laboratory.
+
+W. G. Gardner and K. D. Martin (1995). HRTF measurements of a KEMAR.
+Journal of the Acoustical Society of America, 97, 3907-3908.
+https://sound.media.mit.edu/resources/KEMAR.html
+
+MIT permits free use provided the authors are cited in research or
+commercial applications. Please keep this attribution in your product.
+Source: https://sofacoustics.org/data/database/mit/mit_kemar_normal_pinna.sofa
+Kokoro converted the measurements to 256-tap KHRF at 44.1 and 48 kHz,
+including resampling for the 48 kHz version.

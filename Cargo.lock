@@ -148,7 +148,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "kokoro"
 version = "0.4.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=f46100999c1bd863c3d206aca49ff8073be98fb8#f46100999c1bd863c3d206aca49ff8073be98fb8"
+source = "git+https://github.com/xmimu/kokoro.git?rev=4a76cbcea1dac2eff5f2668b7a2dc986617cc669#4a76cbcea1dac2eff5f2668b7a2dc986617cc669"
 dependencies = [
  "kokoro-assets",
  "kokoro-backend",
@@ -163,7 +163,7 @@ dependencies = [
 [[package]]
 name = "kokoro-assets"
 version = "0.4.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=f46100999c1bd863c3d206aca49ff8073be98fb8#f46100999c1bd863c3d206aca49ff8073be98fb8"
+source = "git+https://github.com/xmimu/kokoro.git?rev=4a76cbcea1dac2eff5f2668b7a2dc986617cc669#4a76cbcea1dac2eff5f2668b7a2dc986617cc669"
 dependencies = [
  "kokoro-decoder",
  "kokoro-types",
@@ -173,7 +173,7 @@ dependencies = [
 [[package]]
 name = "kokoro-backend"
 version = "0.4.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=f46100999c1bd863c3d206aca49ff8073be98fb8#f46100999c1bd863c3d206aca49ff8073be98fb8"
+source = "git+https://github.com/xmimu/kokoro.git?rev=4a76cbcea1dac2eff5f2668b7a2dc986617cc669#4a76cbcea1dac2eff5f2668b7a2dc986617cc669"
 dependencies = [
  "hound",
  "kokoro-engine",
@@ -184,7 +184,7 @@ dependencies = [
 [[package]]
 name = "kokoro-decoder"
 version = "0.4.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=f46100999c1bd863c3d206aca49ff8073be98fb8#f46100999c1bd863c3d206aca49ff8073be98fb8"
+source = "git+https://github.com/xmimu/kokoro.git?rev=4a76cbcea1dac2eff5f2668b7a2dc986617cc669#4a76cbcea1dac2eff5f2668b7a2dc986617cc669"
 dependencies = [
  "kokoro-types",
  "symphonia",
@@ -194,7 +194,7 @@ dependencies = [
 [[package]]
 name = "kokoro-dsp"
 version = "0.4.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=f46100999c1bd863c3d206aca49ff8073be98fb8#f46100999c1bd863c3d206aca49ff8073be98fb8"
+source = "git+https://github.com/xmimu/kokoro.git?rev=4a76cbcea1dac2eff5f2668b7a2dc986617cc669#4a76cbcea1dac2eff5f2668b7a2dc986617cc669"
 dependencies = [
  "kokoro-types",
 ]
@@ -202,7 +202,7 @@ dependencies = [
 [[package]]
 name = "kokoro-engine"
 version = "0.4.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=f46100999c1bd863c3d206aca49ff8073be98fb8#f46100999c1bd863c3d206aca49ff8073be98fb8"
+source = "git+https://github.com/xmimu/kokoro.git?rev=4a76cbcea1dac2eff5f2668b7a2dc986617cc669#4a76cbcea1dac2eff5f2668b7a2dc986617cc669"
 dependencies = [
  "kokoro-assets",
  "kokoro-decoder",
@@ -226,7 +226,7 @@ dependencies = [
 [[package]]
 name = "kokoro-hrtf"
 version = "0.4.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=f46100999c1bd863c3d206aca49ff8073be98fb8#f46100999c1bd863c3d206aca49ff8073be98fb8"
+source = "git+https://github.com/xmimu/kokoro.git?rev=4a76cbcea1dac2eff5f2668b7a2dc986617cc669#4a76cbcea1dac2eff5f2668b7a2dc986617cc669"
 dependencies = [
  "crc32fast",
  "kokoro-spatial",
@@ -237,7 +237,7 @@ dependencies = [
 [[package]]
 name = "kokoro-mixer"
 version = "0.4.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=f46100999c1bd863c3d206aca49ff8073be98fb8#f46100999c1bd863c3d206aca49ff8073be98fb8"
+source = "git+https://github.com/xmimu/kokoro.git?rev=4a76cbcea1dac2eff5f2668b7a2dc986617cc669#4a76cbcea1dac2eff5f2668b7a2dc986617cc669"
 dependencies = [
  "kokoro-dsp",
  "kokoro-types",
@@ -246,12 +246,12 @@ dependencies = [
 [[package]]
 name = "kokoro-spatial"
 version = "0.4.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=f46100999c1bd863c3d206aca49ff8073be98fb8#f46100999c1bd863c3d206aca49ff8073be98fb8"
+source = "git+https://github.com/xmimu/kokoro.git?rev=4a76cbcea1dac2eff5f2668b7a2dc986617cc669#4a76cbcea1dac2eff5f2668b7a2dc986617cc669"
 
 [[package]]
 name = "kokoro-types"
 version = "0.4.0"
-source = "git+https://github.com/xmimu/kokoro.git?rev=f46100999c1bd863c3d206aca49ff8073be98fb8#f46100999c1bd863c3d206aca49ff8073be98fb8"
+source = "git+https://github.com/xmimu/kokoro.git?rev=4a76cbcea1dac2eff5f2668b7a2dc986617cc669#4a76cbcea1dac2eff5f2668b7a2dc986617cc669"
 
 [[package]]
 name = "lazy_static"

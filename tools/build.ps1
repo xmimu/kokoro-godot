@@ -21,6 +21,7 @@ try {
     Copy-Item -LiteralPath $source -Destination (Join-Path $addon 'bin/kokoro_godot.dll') -Force
     Copy-Item -LiteralPath (Join-Path $addon 'kokoro.gdextension') -Destination $demoAddon -Force
     Copy-Item -LiteralPath (Join-Path $addon 'audio_manager.gd') -Destination $demoAddon -Force
+    Copy-Item -LiteralPath (Join-Path $addon 'THIRD_PARTY_NOTICES.txt') -Destination $demoAddon -Force
     foreach ($uid in @('kokoro.gdextension.uid', 'audio_manager.gd.uid')) {
         $sourceUid = Join-Path $addon $uid
         if (Test-Path -LiteralPath $sourceUid) {

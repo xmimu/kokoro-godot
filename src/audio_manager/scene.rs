@@ -150,6 +150,27 @@ impl KokoroAudioManager {
             .is_some_and(|c| report("set_binaural", c.set_binaural_with_budget(mode, budget)))
     }
 
+    /// Prepare the embedded KEMAR bank on the main thread, or use the
+    /// parametric model at other rates. False disables all headphone modes.
+    #[func]
+    fn enable_hrtf(&self, enabled: bool) -> bool {
+        if !enabled {
+            return self.set_binaural(false, 0);
+        }
+        #[cfg(not(feature = "builtin-hrtf"))]
+        return false;
+        #[cfg(feature = "builtin-hrtf")]
+        {
+            let Some(control) = &self.control else {
+                return false;
+            };
+            let Ok(mode) = kokoro_hrtf::builtin_mode(control.audio_config().sample_rate) else {
+                return false;
+            };
+            report("enable_hrtf", control.set_binaural(mode))
+        }
+    }
+
     /// Read an offline-compiled .khrtf via Godot's virtual filesystem, including PCKs.
     #[func]
     fn load_hrtf_bank(

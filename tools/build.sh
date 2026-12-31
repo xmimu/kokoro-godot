@@ -19,7 +19,7 @@ demo_addon="$root/demo/addons/kokoro"
 
 mkdir -p "$addon/bin" "$demo_addon/bin"
 cp "$source" "$addon/bin/$lib"
-cp "$addon/kokoro.gdextension" "$addon/audio_manager.gd" "$demo_addon/"
+cp "$addon/kokoro.gdextension" "$addon/audio_manager.gd" "$addon/THIRD_PARTY_NOTICES.txt" "$demo_addon/"
 if [[ -f "$addon/kokoro.gdextension.uid" ]]; then
   cp "$addon/kokoro.gdextension.uid" "$demo_addon/"
 fi
