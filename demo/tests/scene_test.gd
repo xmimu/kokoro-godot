@@ -56,14 +56,62 @@ func _ready() -> void:
 		_check(mix.underwater and mix.mode == 2 and not mix.rms, "mix controls")
 		_check(AudioManager.stats().total_plays == 2, "no scheduled sounds from the last scene")
 	if await _go(KEY_F5, 4):
+		var station = get_tree().current_scene
+		if DisplayServer.get_name() != "headless":
+			_click(Vector2(480,250))
+			var turn := InputEventMouseMotion.new()
+			turn.relative = Vector2(100, 20)
+			get_viewport().push_input(turn,true)
+			_check(absf(station.player.rotation.y)>0.1,"mouse turn")
+			_key(KEY_TAB)
+			_check(Input.mouse_mode==Input.MOUSE_MODE_VISIBLE,"release mouse")
+			station.player.rotation = Vector3.ZERO
+			station.camera.rotation = Vector3.ZERO
+		var bent := AudioManager.portal_path(station.portals,1,Vector3(4.5,1.55,1.9),3,station.get_node("Source").global_position)
+		_check(not bent.is_empty() and bent.hops==2 and bent.excess_seconds>0 and bent.bands.z<bent.bands.x,"portal diffraction")
 		_key(KEY_R)
-		_key(KEY_W)
+		await get_tree().create_timer(0.35).timeout
+		_check(AudioManager.probe_motion(station.loop), "start motion diagnostics")
+		var open := await Probe.peak_over_window(get_tree(), AudioManager, "SFX", 0.25)
+		_key(KEY_E)
 		_key(KEY_M)
-		await get_tree().create_timer(1.05).timeout
-		_check(get_tree().current_scene.hits == 5 and AudioManager.stats().real_voices == 1, "wall blocks all rays")
-		_key(KEY_W)
-		await get_tree().create_timer(1.05).timeout
-		_check(get_tree().current_scene.hits == 0, "wall clears all rays")
+		await get_tree().create_timer(0.85).timeout
+		var shut := await Probe.peak_over_window(get_tree(), AudioManager, "SFX", 0.25)
+		var reflected := await Probe.peak_over_window(get_tree(), AudioManager, "Hall", 0.25)
+		print("[SCENES] open=",open," closed=",shut," room=",reflected)
+		_check(station.hits == 5 and open > shut and reflected > 0, "door occludes direct sound only")
+		_key(KEY_B)
+		await get_tree().create_timer(0.16).timeout
+		var tail := await Probe.peak_over_window(get_tree(), AudioManager, "Hall", 0.1)
+		_check(tail>0 and not station.wet,"FDN continues after send fades")
+		_key(KEY_B)
+		_key(KEY_E)
+		await get_tree().create_timer(0.8).timeout
+		_check(station.hits == 0, "door clears all rays")
+		station.player.position.x = 4.5
+		await get_tree().create_timer(0.22).timeout
+		var apparent: Vector3 = station.get_node("Feed").position
+		print("[SCENES] lateral bend_ms=",station.bend*1000," rays=",station.hits," apparent=",apparent)
+		_check(station.bend>0 and station.hits>0 and apparent.x<0,"side wall steers radio toward opening")
+		station.player.position.x = 0
+		await get_tree().create_timer(0.22).timeout
+		_key(KEY_SPACE)
+		await _walk(KEY_W, 1.7)
+		_check(station.player.position.z < -4 and station.player.position.z > -9, "walk into gallery")
+		var passage := await Probe.peak_over_window(get_tree(),AudioManager,"Gallery",0.3)
+		await _walk(KEY_W, 1.2)
+		var booth := await Probe.peak_over_window(get_tree(),AudioManager,"Booth",0.3)
+		_check(station.player.position.z < -9 and booth>0 and passage>0, "booth return")
+		var motion := AudioManager.motion_sample()
+		print("[SCENES] motion=",motion)
+		_check(motion.get("voice",0)==station.loop and motion.listener==0 and motion.frames>0,"listener diagnostics")
+		AudioManager.probe_motion(0)
+		_key(KEY_B)
+		await _walk(KEY_S, 4.2)
+		_check(station.player.position.z > 4 and not station.wet, "return outdoors")
+		var state := AudioManager.stats()
+		print("[SCENES] gallery=",passage," booth=",booth," walk_z=",station.player.position.z," dropped=",state.dropped_commands)
+		_check(state.dropped_commands==0 and state.dropped_notifications==0,"walk queue")
 	if await _go(KEY_F6, 5):
 		_key(KEY_R)
 		await get_tree().create_timer(0.15).timeout
@@ -177,11 +225,37 @@ func _at(index: int) -> bool:
 	var state := AudioManager.stats()
 	if index < 0:
 		return _check(state.is_empty(), "menu released runtime")
+	if index == 4:
+		for retry in 30:
+			if state.binaural_voice_limit > 0:
+				break
+			await get_tree().process_frame
+			state = AudioManager.stats()
 	return _check(not state.is_empty() and state.active_voices == 0 and state.total_plays == 0
-		and state.binaural_voice_limit == 0 and AudioManager.get_child_count() == 1, "fresh runtime for " + path)
+		and (state.binaural_voice_limit > 0 if index == 4 else state.binaural_voice_limit == 0) and AudioManager.get_child_count() == 1, "fresh runtime for " + path)
 
 func _check(result: bool, description: String) -> bool:
 	if not result:
 		print("[SCENES] FAIL: ", description)
 		ok = false
 	return result
+
+func _walk(key: Key, seconds: float) -> void:
+	var event := InputEventKey.new()
+	event.keycode = key
+	event.pressed = true
+	Input.parse_input_event(event)
+	var deadline := Time.get_ticks_usec()+roundi(seconds*1e6)
+	var costs := PackedFloat32Array()
+	while Time.get_ticks_usec()<deadline:
+		await get_tree().process_frame
+		costs.append(AudioManager.stats().binaural_render_percent)
+	costs.sort()
+	var n := costs.size()
+	if _check(n>0 and costs[-1]>0,"walk render measurements"):
+		print("[SCENES] walk frames=",n," render_pct p95=",costs[ceili(n*0.95)-1],
+			" p99=",costs[ceili(n*0.99)-1]," max=",costs[-1])
+	var release := InputEventKey.new()
+	release.keycode = key
+	Input.parse_input_event(release)
+	await get_tree().physics_frame

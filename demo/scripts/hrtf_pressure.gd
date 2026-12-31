@@ -51,7 +51,10 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		if handle <= 0:
 			return false
 		handles.append(handle)
-	await tree.create_timer(0.2).timeout
+	var still := "--hrtf-still" in OS.get_cmdline_user_args()
+	await tree.create_timer(6.0 if still else 0.2).timeout
+	if still:
+		print("[HRTF] before movement=",manager.stats().binaural_voice_limit)
 	print("[HRTF] driver=", AudioServer.get_driver_name(), " rate=", manager.stats().sample_rate)
 	for phase in ["move", "recover", "resume"]:
 		var playing := FLOOR if phase == "recover" else COUNT

@@ -9,7 +9,7 @@ const SCENES := [
 	{"id": "spatial", "title": "空间定位", "detail": "移动、双耳与 HRTF", "color": Color("82c9ff"), "tab": "空间"},
 	{"id": "objects", "title": "对象与实例", "detail": "材质、参数与追踪", "color": Color("ffa983"), "tab": "对象"},
 	{"id": "mix", "title": "动态混音", "detail": "水下、压缩与闪避", "color": Color("bdabff"), "tab": "混音"},
-	{"id": "propagation", "title": "遮挡与透射", "detail": "射线与三频段材质", "color": Color("f4cd77"), "tab": "遮挡"},
+	{"id": "propagation", "title": "回声站", "detail": "穿过大厅，循声开门", "color": Color("f4cd77"), "tab": "回声"},
 	{"id": "voices", "title": "声部管理", "detail": "虚拟化与半径限制", "color": Color("ee99ca"), "tab": "声部"},
 	{"id": "emission", "title": "指向与空气吸收", "detail": "朝向、距离与频带损耗", "color": Color("84d6e4"), "tab": "指向"},
 	{"id": "snapshots", "title": "战斗与暂停", "detail": "听音乐与音效如何让位", "color": Color("f8b792"), "tab": "战斗"},
@@ -27,6 +27,7 @@ var credits: ColorRect
 var accent := MINT
 var buttons := {}
 var switching := false
+var walking := false
 
 static func path(index: int) -> String:
 	return "res://scenes/%s.tscn" % SCENES[index].id if index >= 0 else MENU
@@ -42,6 +43,7 @@ func build(scene_path: String) -> void:
 	for i in SCENES.size():
 		if scene_path == path(i):
 			scene_index = i
+			walking = SCENES[i].id == "propagation"
 			accent = SCENES[i].color
 	if scene_index < 0:
 		_build_menu()
@@ -91,6 +93,10 @@ func _build_header() -> void:
 		if i == scene_index:
 			tab.add_theme_stylebox_override("normal", _style(accent.darkened(0.74), accent))
 			tab.add_theme_color_override("font_color", accent)
+	if walking:
+		_block(self, Rect2(0, 406, 960, 86), Color("0c111ce8"))
+		status = _label(self, "", Rect2(32, 406, 896, 36), 15)
+		return
 	_block(self, Rect2(0, 314, 960, 178), BG)
 	status = _label(self, "", Rect2(32, 317, 896, 62), 16)
 
@@ -98,12 +104,14 @@ func configure(hint: String, keys: Dictionary) -> void:
 	_block(self, Rect2(0, 74, 960, 40), Color("111a29"))
 	_label(self, hint, Rect2(32, 74, 896, 40), 16, SUB)
 	keys[KEY_L] = "全部停止"
-	var columns := keys.size() if keys.size() <= 5 else ceili(keys.size() / 2.0)
+	var columns := keys.size() if walking or keys.size() <= 5 else ceili(keys.size() / 2.0)
 	var width := 906.0 / columns
 	var i := 0
 	for key: Key in keys:
 		var label := "Space" if key == KEY_SPACE else OS.get_keycode_string(key)
 		var y := 407 if columns == keys.size() else 384 + 49 * (i / columns)
+		if walking:
+			y = 444
 		var rect := Rect2(32 + (i % columns) * width, y, width - 10, 40)
 		var button := _button(self, label + "   " + keys[key], rect, action.emit.bind(key), 15, accent)
 		buttons[key] = button

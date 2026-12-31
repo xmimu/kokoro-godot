@@ -403,7 +403,7 @@ func _on_shoot() -> void:
 | 2 / F2 | [空间定位](../demo/scenes/spatial.tscn) | `F` 单次、`R` 连续试听，`P` 暂停或恢复移动。`B` 启用 Viking v2 T（44.1 / 48 kHz，其他采样率回退到参数模型），`H` 关闭双耳或开启参数模型 |
 | 3 / F3 | [对象与实例](../demo/scenes/objects.tscn) | `1` / `2` 播放 A / B 脚步，`3` 换 A 的材质，`4` 调速度，`5` 开关循环，`6` 切换实例覆盖，`7` 清除覆盖，`8` 改重要性，`X` 销毁或重建 A，`T` 导出同帧脚步追踪 |
 | 4 / F4 | [动态混音](../demo/scenes/mix.tscn) | `R` 播放音乐，`Space` 触发音效，`D` 切换闪避、压缩、旁路，`P` 切换峰值或 RMS 检测，`U` 设置或清除水下参数 `Depth` |
-| 5 / F5 | [遮挡与透射](../demo/scenes/propagation.tscn) | `R` 循环、`F` 单次试听，`W` 开合挡板，`M` 更换示例材质。每个物理帧用五条射线检测，显示命中数和低中高频透射率。系数只作演示 |
+| 5 / F5 | [回声站](../demo/scenes/propagation.tscn) | WASD 行走，点击捕获鼠标，Tab 释放。R 启停电台、E 开关门、M 换材质、空格开枪、B 切换环境反射。 |
 | 6 / F6 | [声部管理](../demo/scenes/voices.tscn) | `R` 播放音乐，`V` 强制虚拟化或恢复，`G` 开关三个相邻的 Garden 循环，观察半径限制和实声数 |
 | 7 / F7 | [指向与空气吸收](../demo/scenes/emission.tscn) | `R` 循环，`T` 在 0–180° 间按 45° 旋转，`D` 在定向和全向间切换，`A` 开关空气吸收，`M` 在 5、10、20 米间切换 |
 | 8 / F8 | [战斗与暂停](../demo/scenes/snapshots.tscn) | R 播放，空格开火，A 切战斗混音，P 叠加或撤销暂停混音，W 调战斗权重，V 调玩家音乐音量，B 旁路主限幅器。观察分轨和主输出响度、真峰值 |
@@ -415,11 +415,11 @@ func _on_shoot() -> void:
 ### 场景切换回归
 
 ```bash
-godot --headless --path demo --max-fps 60 --quit-after 900 -- --scene-test
-godot --display-driver headless --audio-driver CoreAudio --path demo --max-fps 60 --quit-after 900 -- --scene-test
+godot --headless --path demo --max-fps 60 --quit-after 2400 -- --scene-test
+godot --display-driver headless --audio-driver CoreAudio --path demo --max-fps 60 --quit-after 2400 -- --scene-test
 ```
 
-[测试脚本](../demo/tests/scene_test.gd) 通过视口发送鼠标和键盘输入，覆盖菜单、功能键、弹窗、场景内数字键、带活动声音和待执行追踪的切换、静音后重新进入、挡板开合、声部回收、EQ 参数与旁路、指向和空气吸收。F7 每次等待切换稳定后再取 450 ms 内的 SFX 总线峰值，对比正面、背面、全向和开启空气吸收后的 20 米输出。检查进程正常退出且日志含 `[SCENES] RESULT: PASS`，没有脚本错误、panic 或对象泄漏。`--quit-after` 用于限制运行时长，直接强制退出活跃的播放场景会跳过正常的关闭等待。
+[测试脚本](../demo/tests/scene_test.gd) 通过视口发送鼠标和键盘输入，覆盖菜单、功能键、弹窗、场景内数字键、带活动声音和待执行追踪的切换、静音后重新进入、开关门、穿越三个室内区域和返回庭院、声部回收、EQ 参数与旁路、指向和空气吸收。F7 每次等待切换稳定后再取 450 ms 内的 SFX 总线峰值，对比正面、背面、全向和开启空气吸收后的 20 米输出。检查进程正常退出且日志含 `[SCENES] RESULT: PASS`，没有脚本错误、panic 或对象泄漏。`--quit-after` 用于限制运行时长，直接强制退出活跃的播放场景会跳过正常的关闭等待。
 
 综合验收由 [独立测试场景](../demo/tests/smoke.tscn) 运行，压力测试通过 `--hrtf-pressure` 直接调用探针。两者均不需要在菜单里选场景。
 
@@ -468,7 +468,7 @@ Godot [停止播放时](https://github.com/godotengine/godot/blob/4.5/servers/au
 2. 按 `F2` 切到空间定位，确认没有背景音乐。按 `R` 连续试听，按 `P` 固定位置，切换 `B` 和 `H`。按 `C` 后用 `Esc` 关闭署名。
 3. 按 `F3`，用 `1` / `2` 对比两侧脚步。按 `5` 开启 A 的循环，依次按 `4`、`6`、`7`，观察速度覆盖并回退至 Metal、0.2。按 `X` 确认 A 消失，重建后按 `T` 检查 B 的 `Rejected (Conditions)` 和控制台导出路径。再按 `2` 确认 B 已恢复 Wood。
 4. 按 `F4`，先按 `R`，再用空格触发侧链。切换检测模式和水下滤波，观察总线电平。回到 F1，重新播放时音乐应可听。
-5. 按 `F5`，按 `R`、`W`，确认命中数从 0 到 5。切换材质并移开挡板，确认命中数回到 0。
+5. 在 F5 按 R，走到大厅侧墙，听门洞方向。回到中线按 E 关门，五条射线应全命中。M 换材质，B 对比反射，E 开门后沿灯带走进走廊和电台室。退到庭院，确认尾音衰减。
 6. 按 `F6`，以 `R`、`V` 验证虚拟化及恢复，再按 `G` 观察组内最多两个实声。按 `L` 后实声与虚拟声部均回到 0。按 `Esc` 返回菜单，重新进入后计数清零。
 7. 按 `F7`，以 `R` 启动声源，连按四次 `T` 将其转至背面。用 `D` 恢复全向，打开 `A`，按两次 `M` 移到 20 米，切换 `A` 对比高频。
 8. 按 `F8`，用 R 播放，A 进入战斗，P 暂停再继续，听音乐是否回到战斗时的音量。
@@ -598,7 +598,7 @@ AudioManager.set_bus_latency_compensation("MusicGroup", 1024)
 - `create_bus(name, parent)` 指定父级。先建组再注册路由到该组的事件，已有 Bus 不能改父级。可通过[总线参数自动化](#总线参数自动化)同时控制多条路由。
 - `replace_bus_sends([{"source":"Score", "target":"Hall", "gain":0.5}])` 替换**整个引擎**的普通 Send 图；`[]` 清空。`set_bus_effect_bypass("Score", 0, true, 5.0)` 用 5 ms 淡到干声，旁路时效果仍运行。
 - `set_bus_latency_compensation(bus, max_frames)` 默认关闭，1–65536 指定组内最大处理延迟，传 0 撤销。只对齐 Bus 效果声明的固定处理延迟，保留回声、混响预延迟和耳间时差。前瞻限幅器声明配置的帧数，普通限幅器为 0。延迟线每份计划最多 8 MiB，每引擎累计最多 32 MiB；超预算保留原图。变更长度时新延迟线从静音开始。
-- `set_resampling_quality(quality)` 选择实时变速：0 线性、1 均衡（默认）、2 高质量。作用于新旧 PCM 和流式声音，保留游标。首次选择高质量时在控制线程建立约 1.94 MiB 系数表，建议在加载时配置。
+- `set_resampling_quality(quality)` 选择实时变速：0 线性、1 均衡（默认）、2 高质量。作用于新旧 PCM 和流式声音，保留游标。首次选择高质量时在控制线程建立约 2.24 MiB 系数表，建议在加载时配置。
 
 ```gdscript
 # 使用自定义分屏时先停用自动同步单视角的监听节点。
@@ -617,6 +617,7 @@ AudioManager.set_reverb_zones("Hall", [
 AudioManager.set_binaural(true, 32768)
 ```
 
+- [监听者与声源的运动](MOTION.md)介绍近场、多普勒、瞬移与单声部计时。
 - `set_listeners` 取 1–4 个 `camera: Transform3D`，`anchor: Vector3` 默认跟随相机，`velocity: Vector3` 默认零，`weight` 默认 1。按功率混成一份立体声输出。恢复自动监听前可调用 `follow_listener_for_attenuation()` 清除槽 0 的独立参考点。手动创建的 Emitter 用 `set_emitter_motion(id, position, velocity)`；节点每帧发送 `velocity`（米/秒）。瞬移时设零，单独提交位置也清零速度。
 - 遮挡以测量帧排序。`set_emitter_occlusion(id, slot, frame, amount)` 只设 0..1 遮挡量并清除低通；`set_emitter_occlusion_filtered` 另传 20 Hz 到半采样率的截止频率。宿主负责射线检测和清除旧结果。最多八个球形区域共享一个非 Master 返回 Bus，传空数组淡出。区域发送在 Voice 效果后、干声 Bus 前分出，需要宿主在返回 Bus 添加纯湿效果。
 - `set_binaural(true, 32768)` 为定位声音启用内置参数模型；`set_binaural(false, 0)` 关闭任一双耳模式。定位声音先混成单声道，反相立体声可能抵消。外部 HRIR 使用 `set_hrir(sample_rate, points, tap_budget)`，例如下列**合成测试脉冲**。宿主负责授权、文件解析与采样率转换。
@@ -748,7 +749,7 @@ if not AudioManager.enable_hrtf(true):
 # 关闭任意双耳模式时调用 AudioManager.enable_hrtf(false)
 ```
 
-44.1 / 48 kHz 使用时间对齐双线性插值，其他采样率用参数化双耳。默认预算 32768 抽头对，支持最多 128 个真实声部。可选第二个参数限制同时使用双耳的定位声部，例如 `AudioManager.enable_hrtf(true, 32)`。范围为 1–128，默认 128。超出上限时优先保留高优先级声部，同优先级按物理槽顺序分配，其余声部继续以普通立体声播放。名额释放后自动恢复，切换时有 5 ms 渐变。尾音和渐变期间的瞬时工作量可能超过该上限。上限不改变池内存或抽头预算。命令提交失败返回 false，保留原设置。使用 `cargo build --locked --release --no-default-features` 可裁剪两份内置数据，此时启用返回 false，外部 Bank 与参数化接口仍可用。
+44.1 / 48 kHz 使用时间对齐双线性插值，其他采样率用参数化双耳。默认预算 32768 抽头对，支持最多 128 个真实声部。可选第二个参数限制同时使用双耳的定位声部，例如 `AudioManager.enable_hrtf(true, 32)`。范围为 1–128，默认 128。超出上限时，优先级高出至少两级可立即抢占，仅高一级需持续领先 50 ms。同级优先保留已获选声部，仍同分按物理槽顺序分配。其余声部继续以普通立体声播放。名额释放后自动恢复，切换时有 5 ms 渐变。尾音和渐变期间的瞬时工作量可能超过该上限。上限不改变池内存或抽头预算。命令提交失败返回 false，保留原设置。使用 `cargo build --locked --release --no-default-features` 可裁剪两份内置数据，此时启用返回 false，外部 Bank 与参数化接口仍可用。
 
 游戏无需安装 Python 或另外加载 SOFA、`.khrtf`。Viking 数据适用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，允许商业分发和改编。分发含数据的插件或游戏时，即使未打开双耳开关，也要保留[作者、两项引用、许可链接和变更说明](../addons/kokoro/THIRD_PARTY_NOTICES.txt)。后续加工请补充变更记录。不要附加限制许可所授权用途的条款或技术措施。详见[许可正文](https://creativecommons.org/licenses/by/4.0/legalcode.en)。
 
@@ -899,3 +900,17 @@ Apple M5 Pro，macOS arm64，Godot 4.7.2，核心 `2f33100`。两种驱动的导
 先为 Master 打开 `set_bus_latency_compensation("Master", 240)`，再用 `add_lookahead_limiter("Music", 0.9, 240)` 添加 48 kHz 下 5 ms 的限幅器。返回效果索引或 −1，预算须覆盖串联延迟。限制对象为采样峰值。读取 `stats().momentary_lufs`（400 ms，静音 −120）和 `stats().true_peak`（最近块四倍插值线性估计，显示前用 linear_to_db）。界面轮询会漏掉未采到的块。
 
 压力轨迹 CSV 的 peak_pct、limit_changes、mean_eligible_slots 分别表示窗口内最高抽样负载、相邻抽样名额变化次数和按播放数截断的平均名额。仅本探针所有播放声部都符合双耳条件。silent 统计抽样主总线峰值为零的次数，不代表设备欠载计数。
+
+### 在同一张地图里配置房间
+
+[F5 脚本](../demo/scenes/propagation.gd) 见 `_begin` 与 `_physics_process`。大厅和走廊各用一条纯湿 FDN，总线参数为首达毫秒、低频 RT60 秒、阻尼、早反射、晚混响。电台室使用四阶镜像生成的 [FFT 卷积](CONVOLUTION.md)，Master 补偿上限为 256 帧。庭院没有发送，出门后原来的房间保留尾音。电台点位固定，卷积响应取自一个参考听音点。监听者速度来自碰撞后实际位移，详见[运动诊断](MOTION.md)。
+
+`set_environments(rows)` 原子替换至多八个区域。每项包含 bus、center、extent、blend、send、priority。extent 是盒形半尺寸或 Vector3(半径,0,0)。返回来自定位声源在直达路径遮挡前的单声道汇合。玩家静音应通过直达和返回共同的父总线控制。传空数组平滑撤销环境发送。
+
+`portal_path(entries, ear_room, ear, source_room, source)` 最多接收 32 个门。每项包含两侧整数房间号 a 和 b、中心 center、恰有一个分量为零的半尺寸 extent、0–1 透过功率 open。无通路或输入错误返回空字典。示例用 hops、distance、apparent、bands 和 excess_seconds 中的方向与三带振幅近似门口绕射。五射线受阻时才使用，关门后回到真实声源的材质透射。额外路程未作为干声延迟。门洞更新在物理线程进行，门静止时按移动状态降低查询频率。
+
+`bake_room(size, source, ear, surfaces, order, rate)` 在控制端返回纯湿立体声交错样本。位置相对房间最小角，面系数依次为 −X、+X、−Y、+Y、−Z、+Z，阶数 1–12。失败返回空数组。加载时调用一次即可。
+
+用 `--hrtf-pressure --hrtf-target=25 --hrtf-trace --hrtf-still` 在首次运动前增加六秒静止期。常规三阶段基准省略最后一个选项。场景回归会固定双耳上限并报告行走过程的渲染窗口样本，不能从这些样本推算每次设备回调的最大值。
+
+完整素材的双门限 LUFS 与真峰值可用 [analyze_programme](PROGRAMME.md) 离线检查。

@@ -46,9 +46,13 @@ jobs:
           echo '02ec53d1cc7dbb9cc6355393c61b9ab43d1244751a124f10248a4802830788cd  godot.zip' | sha256sum -c -
           unzip -q godot.zip
           ./"$godot" --headless --path demo --import
-          ./"$godot" --headless --path demo --max-fps 60 --quit-after 900 -- --scene-test 2>&1 | tee scenes.log
+          ./"$godot" --headless --path demo --max-fps 60 --quit-after 2400 -- --scene-test 2>&1 | tee scenes.log
           grep -Fxq '[SCENES] RESULT: PASS' scenes.log
           if grep -E '^(SCRIPT ERROR|ERROR):|already bound|ObjectDB.*leaked|\[panic ' scenes.log; then exit 1; fi
+          for probe in programme motion convolution; do
+            ./"$godot" --headless --path demo --script "$PWD/tools/check_${probe}.gd" 2>&1 | tee "$probe.log"
+            if grep -E '^(SCRIPT ERROR|ERROR):|already bound|ObjectDB.*leaked|\[panic ' "$probe.log"; then exit 1; fi
+          done
           ./"$godot" --headless --path demo -- --smoke-test | tee smoke.log
           grep -Fq '[SMOKE] RESULT: PASS' smoke.log
           ./"$godot" --headless --path demo --quit-after 2800 -- --hrtf-pressure | tee pressure.log

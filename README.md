@@ -24,7 +24,7 @@
 
 ## 测试场景
 
-运行 `godot --path demo` 进入静音菜单。点击卡片或按 **F1–F8** 进入播放、空间、对象、混音、遮挡、声部、指向或战斗与暂停测试。场景内可点击顶部标签或按 **F1–F8** 直接切换，**Esc** 返回菜单，**L** 停止全部声音。切换时清空本轮音频状态。每个场景也能在编辑器中单独运行。详见[各场景按键和验收步骤](docs/GODOT.md#6-demo-说明与实机验收)。
+运行 `godot --path demo` 进入静音菜单。点击卡片或按 **F1–F8** 进入播放、空间、对象、混音、回声站、声部、指向或战斗与暂停测试。场景内可点击顶部标签或按 **F1–F8** 直接切换，**Esc** 返回菜单，**L** 停止全部声音。切换时清空本轮音频状态。每个场景也能在编辑器中单独运行。详见[各场景按键和验收步骤](docs/GODOT.md#6-demo-说明与实机验收)。
 
 ## 动态混音与空间音频
 
@@ -46,7 +46,7 @@
 
 ```bash
 godot --headless --path demo --import
-godot --headless --path demo --max-fps 60 --quit-after 900 -- --scene-test
+godot --headless --path demo --max-fps 60 --quit-after 2400 -- --scene-test
 godot --headless --path demo -- --smoke-test
 godot --display-driver headless --audio-driver CoreAudio --path demo -- --smoke-test
 ```

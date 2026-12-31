@@ -107,6 +107,9 @@ impl KokoroAudioEmitter3D {
 pub struct KokoroAudioListener3D {
     base: Base<Node3D>,
     active: bool,
+    /// Velocity of the distance anchor in m/s. Set to zero for a teleport.
+    #[export]
+    pub velocity: Vector3,
 }
 
 #[godot_api]
@@ -144,6 +147,8 @@ impl KokoroAudioListener3D {
         let z = transform.basis.col_c();
         let forward = Vector3::new(-z.x, -z.y, -z.z);
         let up = transform.basis.col_b();
-        manager.bind().set_listener(transform.origin, forward, up);
+        manager
+            .bind()
+            .set_listener_motion(transform.origin, forward, up, self.velocity);
     }
 }

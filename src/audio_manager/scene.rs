@@ -774,6 +774,44 @@ impl KokoroAudioManager {
     }
 
     #[func]
+    fn add_room_reverb(
+        &self,
+        name: GString,
+        first_ms: f32,
+        rt60: f32,
+        damping: f32,
+        early: f32,
+        late: f32,
+    ) -> bool {
+        let Some(c) = &self.control else { return false };
+        let (Some(id), Some(effect)) = (
+            bus(c, &name.to_string()),
+            kokoro::dsp::RoomReverb::new(first_ms, rt60, damping, early, late),
+        ) else {
+            return false;
+        };
+        report("add_room_reverb", c.add_bus_effect(id, Box::new(effect)))
+    }
+
+    #[func]
+    fn set_environments(&self, zones: VarArray) -> bool {
+        let Some(c) = &self.control else { return false };
+        let Some(plan) = rows(&zones, MAX_REVERB_ZONES, |d| {
+            Some(kokoro::engine::EnvironmentZone {
+                bus: bus(c, &d.get("bus")?.try_to::<GString>().ok()?.to_string())?,
+                center: d.get("center")?.try_to::<Vector3>().ok()?.to_array(),
+                extent: d.get("extent")?.try_to::<Vector3>().ok()?.to_array(),
+                blend: number(d, "blend")?,
+                send: number(d, "send")?,
+                priority: d.get("priority")?.try_to::<i64>().ok()?.try_into().ok()?,
+            })
+        }) else {
+            return false;
+        };
+        report("set_environments", c.set_environments(&plan))
+    }
+
+    #[func]
     fn set_reverb_zones(&self, return_bus: GString, zones: VarArray) -> bool {
         let Some(c) = &self.control else {
             return false;

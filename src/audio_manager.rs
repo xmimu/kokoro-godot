@@ -17,6 +17,10 @@ use std::io::{BufWriter, Write};
 
 use crate::audio_event::{AudioBank, AudioEvent};
 use crate::audio_stream::MiddlewareAudioStream;
+mod convolution;
+mod motion;
+mod programme;
+mod rooms;
 mod scene;
 
 /// Global Kokoro audio manager (autoload name: `AudioManager`).
