@@ -468,6 +468,23 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	var camera := Transform3D.IDENTITY
 	var ok := manager.set_listeners([{"camera":camera, "anchor":Vector3.ZERO}, {"camera":camera, "velocity":Vector3.ZERO, "weight":1}])
 	ok = manager.set_emitter_motion(id, Vector3(0, 0, -2), Vector3(0, 0, 2)) and ok
+	var barrier := StaticBody3D.new()
+	barrier.collision_layer = 1 << 30
+	barrier.position = Vector3(0, 0, -1)
+	barrier.set_meta("transmission", Vector3(0.85, 0.35, 0.1))
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	barrier.add_child(shape)
+	scene.add_child(barrier)
+	var rays := preload("res://scripts/propagation.gd")
+	await scene.get_tree().physics_frame
+	var closed := rays.update(manager, barrier.get_world_3d().direct_space_state, id, 0, Vector3.ZERO, Vector3(0,0,-2), 1 << 30)
+	barrier.position.x = 4
+	await scene.get_tree().physics_frame
+	var opened := rays.update(manager, barrier.get_world_3d().direct_space_state, id, 0, Vector3.ZERO, Vector3(0,0,-2), 1 << 30)
+	print("[SMOKE] wall rays=", closed, " open=", opened)
+	ok = closed == 5 and opened == 0 and ok
+	barrier.queue_free()
 	ok = manager.set_emitter_occlusion(id, 1, manager.stats().sample_position, 1.0) and ok
 	ok = manager.set_emitter_occlusion_filtered(id, 0, manager.stats().sample_position, 0.2, 1200.0) and ok
 	var instance := manager.post_event(step.event_name, scene.object_demo.actor_a, id)

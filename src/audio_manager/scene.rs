@@ -622,6 +622,38 @@ impl KokoroAudioManager {
     }
 
     #[func]
+    fn set_emitter_propagation(
+        &self,
+        id: i64,
+        slot: i32,
+        frame: i64,
+        lifetime: i64,
+        blocked: f32,
+        transmission: Vector3,
+    ) -> bool {
+        let (Some(id), Ok(slot), Ok(sample_frame), Ok(valid_frames)) = (
+            checked_emitter_id(id),
+            usize::try_from(slot),
+            u64::try_from(frame),
+            u32::try_from(lifetime),
+        ) else {
+            return false;
+        };
+        self.control.as_ref().is_some_and(|c| {
+            c.set_emitter_propagation(
+                id,
+                slot,
+                kokoro::engine::Propagation {
+                    sample_frame,
+                    valid_frames,
+                    blocked,
+                    transmission: transmission.to_array(),
+                },
+            )
+            .is_ok()
+        })
+    }
+    #[func]
     fn set_emitter_occlusion(&self, id: i64, slot: i32, sample_frame: i64, amount: f32) -> bool {
         self.occlusion(id, slot, sample_frame, amount, None)
     }
