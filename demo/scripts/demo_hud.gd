@@ -13,6 +13,7 @@ const SCENES := [
 	{"id": "voices", "title": "声部管理", "detail": "虚拟化与半径限制", "color": Color("ee99ca"), "tab": "声部"},
 	{"id": "equalizer", "title": "多段均衡器", "detail": "峰值、低架与高架", "color": Color("b5dd7c"), "tab": "均衡"},
 	{"id": "emission", "title": "指向与空气吸收", "detail": "朝向、距离与频带损耗", "color": Color("84d6e4"), "tab": "指向"},
+	{"id": "snapshots", "title": "战斗与暂停", "detail": "听音乐与音效如何让位", "color": Color("f8b792"), "tab": "战斗"},
 ]
 const BG := Color("0c111c")
 const PANEL := Color("172132")
@@ -50,7 +51,7 @@ func build(scene_path: String) -> void:
 	_block(self, Rect2(0, 492, 960, 48), BG)
 	_block(self, Rect2(0, 492, 960, 1), LINE)
 	if scene_index < 0:
-		_label(self, "测试中按 F1 – F8 切换场景，按 Esc 返回菜单", Rect2(32, 493, 580, 46), 14, SUB)
+		_label(self, "测试中按 F1 – F9 切换场景，按 Esc 返回菜单", Rect2(32, 493, 580, 46), 14, SUB)
 	else:
 		stats = _label(self, "", Rect2(32, 493, 605, 46), 14, SUB)
 	_button(self, "C    Viking v2 T  ·  CC BY 4.0  署名", Rect2(650, 500, 278, 32), _show_credits, 14)
@@ -64,29 +65,29 @@ func _build_menu() -> void:
 	add_child(mark)
 	_label(self, "KOKORO     /     AUDIO LAB", Rect2(78, 23, 424, 32), 16, MINT)
 	_label(self, "选择测试场景", Rect2(32, 62, 480, 52), 32)
-	_label(self, "点击卡片或按数字键  1 – 8", Rect2(620, 73, 308, 38), 16, SUB).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_label(self, "点击卡片或按功能键  F1 – F9", Rect2(620, 73, 308, 38), 16, SUB).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	for i in SCENES.size():
 		var entry: Dictionary = SCENES[i]
 		var color: Color = entry.color
-		var rect := Rect2(32 + (i % 4) * 227, 136 + (i / 4) * 174, 215, 158)
+		var rect := Rect2(32 + (i % 3) * 303, 120 + (i / 3) * 123, 290, 112)
 		var card := _button(self, "", rect, _switch.bind(i), 16, color)
 		card.name = entry.id
 		var icon := preload("res://scripts/scene_icon.gd").new()
 		icon.kind = i
 		icon.tint = color
-		icon.position = Vector2(22, 19)
+		icon.position = Vector2(16, 12)
 		card.add_child(icon)
-		_label(card, "0%d" % (i + 1), Rect2(170, 18, 36, 32), 18, color)
-		_label(card, entry.title, Rect2(20, 68, 183, 40), 22)
-		_label(card, entry.detail, Rect2(20, 108, 185, 30), 15, SUB)
+		_label(card, "%02d" % (i + 1), Rect2(238, 10, 36, 32), 18, color)
+		_label(card, entry.title, Rect2(16, 47, 190, 34), 20)
+		_label(card, entry.detail, Rect2(16, 78, 254, 30), 15, SUB)
 
 func _build_header() -> void:
 	_block(self, Rect2(0, 0, 960, 74), BG)
 	_button(self, "Esc    返回菜单", Rect2(32, 18, 144, 38), _switch.bind(-1))
-	_label(self, SCENES[scene_index].title, Rect2(196, 13, 190, 48), 23, accent)
+	_label(self, SCENES[scene_index].title, Rect2(182, 13, 158, 48), 19, accent)
 	for i in SCENES.size():
 		var title := "F%d %s" % [i + 1, SCENES[i].tab]
-		var tab := _button(self, title, Rect2(382 + i * 69, 18, 63, 38), _switch.bind(i), 13, SCENES[i].color)
+		var tab := _button(self, title, Rect2(340 + i * 66, 18, 62, 38), _switch.bind(i), 13, SCENES[i].color)
 		tab.tooltip_text = SCENES[i].title
 		if i == scene_index:
 			tab.add_theme_stylebox_override("normal", _style(accent.darkened(0.74), accent))
@@ -129,7 +130,7 @@ func _input(event: InputEvent) -> void:
 		_show_credits()
 	elif key >= KEY_F1 and key < KEY_F1 + SCENES.size():
 		_switch(key - KEY_F1)
-	elif scene_index < 0 and key >= KEY_1 and key < KEY_1 + SCENES.size():
+	elif scene_index < 0 and key >= KEY_1 and key <= KEY_9:
 		_switch(key - KEY_1)
 	elif scene_index >= 0 and key == KEY_ESCAPE:
 		_switch(-1)

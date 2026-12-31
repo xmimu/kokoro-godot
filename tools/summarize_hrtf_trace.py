@@ -52,7 +52,10 @@ def summarize(path):
             if selected:
                 yield [path.name, target, name, window, len(selected),
                        sum(r[2] > target for r in selected), p95(selected),
-                       min(r[1] for r in selected), max(r[1] for r in selected)]
+                       min(r[1] for r in selected), max(r[1] for r in selected),
+                       max(r[2] for r in selected),
+                       sum(a[1] != b[1] for a, b in zip(selected, selected[1:])),
+                       round(sum(min(r[1], int(expected["playing"])) for r in selected) / len(selected), 1)]
 
 
 def main():
@@ -67,7 +70,7 @@ def main():
             parser.error(f"{path}: {error}")
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["log", "target_pct", "phase", "window", "samples", "above_target",
-                     "p95_pct", "min_limit", "max_limit"])
+                     "p95_pct", "min_limit", "max_limit", "peak_pct", "limit_changes", "mean_eligible_slots"])
     writer.writerows(results)
 
 

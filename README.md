@@ -4,7 +4,7 @@
 
 - `src/`：GDExtension Rust 适配层（`KokoroAudioManager`、`AudioEvent`、`KokoroAudioEmitter3D` 等）
 - `addons/kokoro/`：可分发的 Godot 插件目录（GDExtension、Autoload 与平台动态库）
-- `demo/`：Godot 4 演示工程，含场景选择菜单、八个独立功能场景和自动化测试
+- `demo/`：Godot 4 演示工程，含场景选择菜单、九个独立功能场景和自动化测试
 - `tools/`：构建脚本，将动态库输出到 `addons/kokoro/bin/` 并把根 `addons/kokoro/` 同步到 `demo/addons/kokoro/`（生成目录，不提交）
 - `docs/GODOT.md`：集成指南、资源属性、Demo 说明与故障排查
 - `docs/MIGRATION.md`：从核心仓库内嵌适配层迁移到本仓库的说明
@@ -24,7 +24,7 @@
 
 ## 测试场景
 
-运行 `godot --path demo` 进入静音菜单。点击卡片或按 **1–8** 进入播放、空间、对象、混音、遮挡、声部、均衡或指向测试。场景内可点击顶部标签或按 **F1–F8** 直接切换，**Esc** 返回菜单，**L** 停止全部声音。切换时清空本轮音频状态。每个场景也能在编辑器中单独运行。详见[各场景按键和验收步骤](docs/GODOT.md#6-demo-说明与实机验收)。
+运行 `godot --path demo` 进入静音菜单。点击卡片或按 **F1–F9** 进入播放、空间、对象、混音、遮挡、声部、均衡、指向或战斗与暂停测试。场景内可点击顶部标签或按 **F1–F9** 直接切换，**Esc** 返回菜单，**L** 停止全部声音。切换时清空本轮音频状态。每个场景也能在编辑器中单独运行。详见[各场景按键和验收步骤](docs/GODOT.md#6-demo-说明与实机验收)。
 
 ## 动态混音与空间音频
 

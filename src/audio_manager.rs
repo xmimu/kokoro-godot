@@ -1066,6 +1066,9 @@ impl KokoroAudioManager {
         dict.set("sample_rate", control.audio_config().sample_rate as i64);
         dict.set("sample_position", stats.sample_position as i64);
         dict.set("audio_time_seconds", stats.audio_time_seconds);
+        let (lufs, peak) = control.master_levels();
+        dict.set("momentary_lufs", lufs);
+        dict.set("true_peak", peak);
         dict.set("master_peak", stats.master_peak as f64);
         dict
     }
@@ -1443,6 +1446,27 @@ impl KokoroAudioManager {
         self.control
             .as_ref()
             .is_some_and(|c| report("set_user_volume", c.set_user_volume(id, value)))
+    }
+    #[func]
+    fn push_snapshot(&self, name: GString, priority: i32, weight: f32, fade_ms: f32) -> i64 {
+        self.control
+            .as_ref()
+            .and_then(|c| {
+                c.push_snapshot(&name.to_string(), priority, weight, fade_ms)
+                    .ok()
+            })
+            .map_or(0, |id| id.0 as i64)
+    }
+    #[func]
+    fn add_lookahead_limiter(&self, name: GString, threshold: f32, frames: i32) -> i64 {
+        let (Some(c), Ok(n)) = (&self.control, u16::try_from(frames)) else {
+            return -1;
+        };
+        let Some(id) = self.ensure_bus(&name.to_string()) else {
+            return -1;
+        };
+        c.add_bus_effect_with_id(id, Box::new(Limiter::with_lookahead(threshold, n)))
+            .map_or(-1, |i| i as i64)
     }
     #[func]
     fn push_mix_state(&self, bus: GString, db: f32, fade_ms: f32) -> i64 {

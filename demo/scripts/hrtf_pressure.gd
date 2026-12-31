@@ -69,6 +69,8 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		var min_limit := COUNT
 		var max_limit := 0
 		var peak := 0.0
+		var silent := 0
+		var min_peak := INF
 		var poses := 0
 		var above_target := 0
 		var costs: Array[float] = []
@@ -91,6 +93,9 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 			if not is_finite(current_peak) or not is_finite(stats.binaural_render_percent):
 				return false
 			peak = maxf(peak, current_peak)
+			min_peak = minf(min_peak, current_peak)
+			if current_peak == 0.0:
+				silent += 1
 			costs.append(stats.binaural_render_percent)
 			if stats.binaural_render_percent > target:
 				above_target += 1
@@ -114,7 +119,7 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		costs.sort()
 		var p95 := costs[ceili(poses * 0.95) - 1]
 		print("[HRTF] ", phase, " playing=", playing, " min=", min_limit, " max=", max_limit,
-			" end=", end.binaural_voice_limit, " poses=", poses, " max_pending=", max_pending, " peak=", peak, " above_target=", above_target, " sampled_render_p95_pct=", p95)
+			" end=", end.binaural_voice_limit, " poses=", poses, " max_pending=", max_pending, " peak=", peak, " min_peak=", min_peak, " silent=", silent, " above_target=", above_target, " sampled_render_p95_pct=", p95)
 		if end.dropped_commands != 0 or p95 <= 0.0:
 			return false
 		if min_limit < FLOOR or max_limit > ceiling or end.dropped_notifications != 0:

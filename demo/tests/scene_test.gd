@@ -114,7 +114,32 @@ func _ready() -> void:
 		print("[SCENES] front=", front, " rear=", rear, " omni=", omni, " air20m=", far)
 		_check(rear > 0 and rear < front * 0.35 and omni > rear * 3, "cone and omni output")
 		_check(emission.air and emission.distance == 2 and far > 0 and far < omni, "air loss at 20 m")
-	_click(Vector2(424, 36))
+	if await _go(KEY_F9, 8):
+		_key(KEY_R)
+		await get_tree().create_timer(0.35).timeout
+		var limited := await Probe.peak_over_window(get_tree(), AudioManager, "Master", 0.35)
+		_key(KEY_B)
+		var dry := await Probe.peak_over_window(get_tree(), AudioManager, "Master", 0.45)
+		print("[SCENES] limited=", limited, " dry=", dry)
+		_check(limited > 0 and limited <= 0.0401 and dry > limited, "lookahead bypass")
+		_key(KEY_A)
+		_key(KEY_P)
+		_key(KEY_W)
+		_key(KEY_V)
+		_key(KEY_SPACE)
+		await get_tree().create_timer(0.55).timeout
+		var mix = get_tree().current_scene
+		var quiet := float(AudioManager.bus_meter("Music").peak)
+		_check(mix.combat > 0 and mix.pause_mix > 0 and quiet > 0, "paused battle")
+		_key(KEY_P)
+		await get_tree().create_timer(0.55).timeout
+		var restored := float(AudioManager.bus_meter("Music").peak)
+		print("[SCENES] paused=", quiet, " restored=", restored)
+		_check(mix.pause_mix == 0 and restored > quiet * 2 and restored < dry * 0.4, "restore battle with player gain")
+		var levels := AudioManager.stats()
+		print("[SCENES] LUFS=", levels.momentary_lufs, " TP=", levels.true_peak)
+		_check(levels.momentary_lufs > -90 and levels.true_peak > 0, "live levels")
+	_click(Vector2(370, 36))
 	if await _at(0):
 		_check(not get_tree().current_scene.muted and not get_tree().current_scene.automatic, "re-entry resets state")
 		_key(KEY_R)
@@ -123,7 +148,7 @@ func _ready() -> void:
 		_click(Vector2(90, 36))
 		await _at(-1)
 	for i in Hud.SCENES.size():
-		await _go(KEY_1 + i, i)
+		await _go(KEY_F1 + i, i)
 		await _go(KEY_ESCAPE, -1)
 	await get_tree().create_timer(0.2).timeout
 	_check(AudioManager.get_child_count() == 0, "players retired")
