@@ -1,5 +1,11 @@
 # Kokoro Godot 变更记录
 
+## 未发布 · 0.7 前置 B
+
+- 主线程分批处理错误、警告和可选详细日志。可按分类过滤，重复项按窗口汇总，脚本捕获与控制台输出彼此独立。
+- 游戏轮询、录制与分析器各用独立缓冲。录制前调用 `subscribe_trace`，导出改用 `export_voice_trace(path, id)`。写入失败可以更换路径重试。
+- F3 同帧脚步与自动化测试已更新，见[日志](docs/GODOT.md#结构化日志)和[追踪接入](docs/GODOT.md#播放诊断和导出)。
+
 ## 未发布 · 0.7 前置 A
 
 - 全局、对象与实例使用 Parameter，选片条件统一为 Selector。通过 `KokoroSelectorRequirement` 和 `KokoroParameterMapping` 资源编辑复合条件与参数曲线。

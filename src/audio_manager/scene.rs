@@ -221,7 +221,7 @@ impl KokoroAudioManager {
         let Some(parent) = bus(c, &parent.to_string()) else {
             return false;
         };
-        report(
+        self.report(
             "create_bus",
             c.create_bus(&name.to_string(), Some(parent)).map(|_| ()),
         )
@@ -236,7 +236,7 @@ impl KokoroAudioManager {
         else {
             return false;
         };
-        report(
+        self.report(
             "set_bus_latency_compensation",
             c.set_bus_latency_compensation(id, frames),
         )
@@ -250,9 +250,9 @@ impl KokoroAudioManager {
             2 => ResamplingQuality::High,
             _ => return false,
         };
-        self.control
-            .as_ref()
-            .is_some_and(|c| report("set_resampling_quality", c.set_resampling_quality(quality)))
+        self.control.as_ref().is_some_and(|c| {
+            self.report("set_resampling_quality", c.set_resampling_quality(quality))
+        })
     }
 
     #[func]
@@ -267,7 +267,7 @@ impl KokoroAudioManager {
         };
         self.control
             .as_ref()
-            .is_some_and(|c| report("set_binaural", c.set_binaural_with_budget(mode, budget)))
+            .is_some_and(|c| self.report("set_binaural", c.set_binaural_with_budget(mode, budget)))
     }
 
     /// Full credits for the bundled measurements, even if the mode is off.
@@ -334,12 +334,12 @@ impl KokoroAudioManager {
             };
             let budget = kokoro::engine::DEFAULT_BINAURAL_TAP_BUDGET;
             if let Some((floor, target)) = adaptive {
-                report(
+                self.report(
                     "enable_adaptive_hrtf",
                     control.set_adaptive_binaural(mode, budget, floor, limit, target),
                 )
             } else {
-                report(
+                self.report(
                     "enable_hrtf",
                     control.set_binaural_with_voice_limit(mode, budget, limit),
                 )
@@ -389,7 +389,7 @@ impl KokoroAudioManager {
         if bilinear && compiled.bank.enable_bilinear_interpolation().is_err() {
             return false;
         }
-        report(
+        self.report(
             "set_hrtf_bank",
             c.set_binaural_with_budget(BinauralMode::Hrir(compiled.bank), budget),
         )
@@ -424,7 +424,7 @@ impl KokoroAudioManager {
         let Ok(bank) = HrirBank::new(c.audio_config().sample_rate, &views) else {
             return false;
         };
-        report(
+        self.report(
             "set_hrir",
             c.set_binaural_with_budget(BinauralMode::Hrir(bank), budget),
         )
@@ -614,7 +614,7 @@ impl KokoroAudioManager {
     fn clear_parameter(&self, name: GString) -> bool {
         self.control
             .as_ref()
-            .is_some_and(|c| report("clear_parameter", c.clear_parameter(&name.to_string())))
+            .is_some_and(|c| self.report("clear_parameter", c.clear_parameter(&name.to_string())))
     }
 
     #[func]
@@ -625,7 +625,7 @@ impl KokoroAudioManager {
         let (Some(id), Ok(index)) = (bus(c, &name.to_string()), usize::try_from(index)) else {
             return false;
         };
-        report(
+        self.report(
             "set_bus_effect_bypass",
             c.set_bus_effect_bypass(id, index, bypass, fade_ms),
         )
@@ -646,7 +646,7 @@ impl KokoroAudioManager {
         }) else {
             return false;
         };
-        report("replace_bus_sends", c.replace_bus_sends(&edges))
+        self.report("replace_bus_sends", c.replace_bus_sends(&edges))
     }
 
     #[func]
@@ -656,7 +656,7 @@ impl KokoroAudioManager {
         };
         self.control
             .as_ref()
-            .is_some_and(|c| report("set_listeners", c.set_listeners(&views)))
+            .is_some_and(|c| self.report("set_listeners", c.set_listeners(&views)))
     }
 
     #[func]
@@ -665,7 +665,7 @@ impl KokoroAudioManager {
             return false;
         };
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "set_emitter_motion",
                 c.set_emitter_motion(id, position.to_array(), velocity.to_array()),
             )
@@ -772,7 +772,7 @@ impl KokoroAudioManager {
             return false;
         };
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "set_emitter_occlusion",
                 c.set_emitter_occlusion_filtered(
                     id,
@@ -804,7 +804,7 @@ impl KokoroAudioManager {
         ) else {
             return false;
         };
-        report("add_room_reverb", c.add_bus_effect(id, Box::new(effect)))
+        self.report("add_room_reverb", c.add_bus_effect(id, Box::new(effect)))
     }
 
     #[func]
@@ -822,7 +822,7 @@ impl KokoroAudioManager {
         }) else {
             return false;
         };
-        report("set_environments", c.set_environments(&plan))
+        self.report("set_environments", c.set_environments(&plan))
     }
 
     #[func]
@@ -843,6 +843,6 @@ impl KokoroAudioManager {
         }) else {
             return false;
         };
-        report("set_reverb_zones", c.set_reverb_zones(id, &zones))
+        self.report("set_reverb_zones", c.set_reverb_zones(id, &zones))
     }
 }

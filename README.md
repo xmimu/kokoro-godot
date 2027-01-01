@@ -12,7 +12,7 @@
 
 ## 当前开发版
 
-0.7 前置 A 已更新 [Parameter、Selector 与 Mix Layer](docs/GODOT.md#对象预约与混音接口)。运行本仓库的 Demo 时请用当前源码构建插件。下面的发布包与 0.6.1 对应。
+0.7 前置 A 已更新 [Parameter、Selector 与 Mix Layer](docs/GODOT.md#对象预约与混音接口)。前置 B 增加[结构化日志](docs/GODOT.md#结构化日志)和[独立追踪订阅](docs/GODOT.md#播放诊断和导出)。运行本仓库的 Demo 时请用当前源码构建插件。下面的发布包与 0.6.1 对应。
 
 ## 安装插件
 

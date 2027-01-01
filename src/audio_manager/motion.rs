@@ -14,7 +14,7 @@ impl KokoroAudioManager {
         velocity: Vector3,
     ) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "set_listener_motion",
                 c.set_listener_motion(
                     Listener {
@@ -36,7 +36,7 @@ impl KokoroAudioManager {
         dominant_only: bool,
     ) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "set_motion_config",
                 c.set_motion_config(MotionConfig {
                     speed_of_sound,
@@ -54,7 +54,7 @@ impl KokoroAudioManager {
             return false;
         }
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "probe_motion",
                 c.probe_motion((voice != 0).then_some(VoiceHandle(voice as u64))),
             )

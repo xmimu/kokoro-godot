@@ -60,6 +60,8 @@ func _ready() -> void:
 		_key(KEY_C)
 		_key(KEY_ESCAPE)
 		_check(get_tree().current_scene.scene_file_path == Hud.path(1), "close credits in place")
+	var old_session := 0
+	var old_recording := 0
 	if await _go(KEY_F3, 2):
 		for key in [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6]:
 			_key(key)
@@ -72,7 +74,12 @@ func _ready() -> void:
 		_key(KEY_X)
 		_check(actors.has_actor_a(), "recreate object")
 		_key(KEY_T) # Leave while the scheduled pair and trace timer are pending.
+		old_session = AudioManager.diagnostic_stats().session_id
+		old_recording = get_tree().current_scene.recording
+		_check(old_recording > 0 and old_session > 0, "trace subscription created")
 	if await _go(KEY_F4, 3):
+		_check(AudioManager.diagnostic_stats().session_id != old_session, "new diagnostic session")
+		_check(AudioManager.trace_stats(old_recording).is_empty() and AudioManager.poll_log().is_empty(), "no stale subscriptions or logs")
 		_key(KEY_U)
 		_key(KEY_D)
 		_key(KEY_P)

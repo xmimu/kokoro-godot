@@ -24,11 +24,20 @@
 | 0.6.0 | 核心 commit `ebab824c65fe991cd07d677ee4890a15178d2026` | [v0.6.0](https://github.com/xmimu/kokoro-godot/releases/tag/v0.6.0) 包含 0.5 混音和 0.6 空间音频。耳机盲听和低性能设备长测仍待完成。 |
 | 0.6.1 | 核心 commit `a00072c5b940a5b6c6e934a4c9fcc4a003049048` | [v0.6.1](https://github.com/xmimu/kokoro-godot/releases/tag/v0.6.1) 修复解码、流式欠载、声部准入和滤波。适配器使用原生单槽播放器，并验证启动失败回滚和运行时内存预算。 |
 | 0.7 前置 A（开发版） | 核心 commit `d24eaf6df9a863924f5d5f142a20a82fed77c56a` | macOS arm64 Godot 4.7.2，Dummy 44.1 kHz。Demo 与 macOS 导出应用均通过八场景切换和冒烟，覆盖[选择器作用域和单次输入](GODOT.md#对象预约与混音接口) |
+| 0.7 前置 B（开发版） | 核心 commit `3b499dbde38f26e6da3010f8cc36cc7bc0f5e2ad` | macOS arm64 Godot 4.7.2，Dummy 44.1 kHz。Demo 与 macOS 导出应用均通过冒烟和八场景切换，覆盖[日志过滤和独立订阅](GODOT.md#结构化日志)、导出失败保留数据以及场景重启时的会话隔离 |
 
-- 适配器和核心的包版本暂时保留 `0.6.1`。开发版已更新游戏输入与混音接口。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
+- 适配器和核心的包版本暂时保留 `0.6.1`。开发版已更新游戏输入、混音和诊断接口。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
 - `7e55d82` 集成时的 Windows Release DLL SHA-256 为 `960abe2535630f5a8d8ff9ad25725755ceeead057e7bc36c45b9209e84665a41`。当时已对本地 ZIP 解包复测。
 - `cefaeec` 本地联调的 Windows Release DLL SHA-256 为 `b2f92563a6914c647a3c23e6f12fb89861e92af777b5514f8cdb116cddd88aaa`。
 - `5ea9c45` 本地联调的 Windows Release DLL SHA-256 为 `fc6382bfd1e76209e7ea5045128b07c9afec1abc931695f59dda05dfda99d17f`。构建、插件和 Demo 三处一致。Debug / Release 各 3 项单测通过，严格 Clippy、rustdoc、fmt 和 Rust 1.94.1 检查通过。四次冒烟均为 44100 Hz，丢命令、丢通知和流欠载为 0。本轮未生成发布包，未跑远程 CI、macOS CoreAudio、设备长测或实测 HRIR 听评。Windows 首次导入需注意[扩展清单](GODOT.md#方式-a使用-demo-工程)。
+
+### 0.7 日志与订阅复测
+
+核心 `3b499db`，适配器按锁文件离线构建。Release 默认配置通过 5 项测试，关闭默认特性通过 4 项，格式、严格 Clippy 和 rustdoc 均通过。Godot 4.7.2、macOS arm64、Dummy 44.1 kHz，Demo 和 macOS 导出应用各跑一轮 `--smoke-test` 和 `--scene-test`。
+
+- 故意传入同一条无效选片条件，按分类过滤后得到首条 4001 和两次重复汇总。首条保留事件名、字段、路径、Clip 和条件索引。
+- 游戏、录制和模拟分析器按会话与序号核对同帧双角色脚步。容量为 1 的停读订阅丢失 6 条基础记录，游戏和正常订阅没有丢失。向已存在的文件导出返回 −1 和 1004，9 条记录仍可读。
+- F3 在追踪未结束时切到 F4，检查会话 ID 更新、旧订阅失效和没有旧日志。未做真实设备长测或跨平台 CI。
 
 ### 分场景 Demo 本机复测
 

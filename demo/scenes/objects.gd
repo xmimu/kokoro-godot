@@ -3,6 +3,7 @@ extends "res://scripts/test_scene.gd"
 var actors := preload("res://scripts/object_demo.gd").new()
 var tracing := false
 var trace_result := ""
+var recording := 0
 
 func _begin() -> void:
 	setup.add_actors(AudioManager)
@@ -42,11 +43,13 @@ func _summary(_stats: Dictionary) -> String:
 func _trace_steps() -> void:
 	if tracing or not actors.has_actor_a():
 		return
+	recording = AudioManager.subscribe_trace(512)
+	if recording == 0:
+		trace_result = "无法开始录制"
+		return
 	tracing = true
 	trace_result = "正在追踪…"
 	AudioManager.set_playback_diagnostics(true)
-	while not AudioManager.poll_voice_event().is_empty():
-		pass
 	var pair := actors.schedule_missing_step()
 	# A scene change disconnects this callback even if the trace is pending.
 	get_tree().create_timer(0.4).timeout.connect(_finish_trace.bind(pair), CONNECT_ONE_SHOT)
@@ -57,9 +60,12 @@ func _finish_trace(pair: Dictionary) -> void:
 	AudioManager.set_playback_diagnostics(false)
 	tracing = false
 	if pair.is_empty():
+		AudioManager.unsubscribe_trace(recording)
 		trace_result = "预约失败"
 		return
 	var path := "user://steps-%d-%d.jsonl" % [OS.get_process_id(), Time.get_ticks_usec()]
-	var count := AudioManager.export_voice_trace(path)
+	var count := AudioManager.export_voice_trace(path, recording)
+	AudioManager.unsubscribe_trace(recording)
+	recording = 0
 	trace_result = "已导出 %d 行，路径见控制台" % count if count >= 0 else "导出失败"
 	print("[TRACE] ", pair, " B=", AudioManager.instance_status(pair.b), " rows=", count, " path=", ProjectSettings.globalize_path(path))

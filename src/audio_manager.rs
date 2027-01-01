@@ -8,19 +8,20 @@ use kokoro::dsp::{AudioEffect, Biquad, Chorus, Compressor, Delay, Gain, Limiter,
 use kokoro::engine::{
     AudioObjectId, BankDiagnostic, BankUpdate, ClipDefinition, ConcurrencyMode,
     ConcurrencySettings, EngineConfig, EngineControl, EngineError, EventDefinition,
-    EventInstanceId, EventParameters, LatePolicy, LoadMode, LoopMode, ParameterMapping,
-    PlayOptions, RealizePolicy, SelectionMode, SelectorRequirement, SelectorScope, SpatialProfile,
-    SpatialSettings, VoiceGroupBudget, VoiceManagementConfig, VoiceParameterTarget, VoicePolicy,
-    create_engine, create_engine_with_voice_management,
+    EventInstanceId, EventParameters, LatePolicy, LoadMode, LogCode, LogFilter, LoopMode,
+    ParameterMapping, PlayOptions, RealizePolicy, SelectionMode, SelectorRequirement,
+    SelectorScope, SpatialProfile, SpatialSettings, VoiceGroupBudget, VoiceManagementConfig,
+    VoiceParameterTarget, VoicePolicy, create_engine, create_engine_with_voice_management,
 };
 use kokoro::spatial::{AttenuationModel, SpatialConfig};
 use kokoro::types::{AudioConfig, BusId, EmitterId, VoiceHandle};
 use std::collections::{HashMap, HashSet};
-use std::io::{BufWriter, Write};
+use std::io::BufWriter;
 
 use crate::audio_event::{AudioBank, AudioEvent};
 use crate::audio_stream::MiddlewareAudioStream;
 mod convolution;
+mod diagnostics;
 mod motion;
 mod programme;
 mod rooms;
@@ -97,6 +98,17 @@ pub struct KokoroAudioManager {
     #[export]
     #[init(val = PackedInt32Array::default())]
     pub voice_group_max_within_radius: PackedInt32Array,
+    /// Maximum verbosity at startup. Detailed playback capture is independent.
+    #[export(enum = (Off, Error, Warn, Info, Debug, Trace))]
+    #[init(val = 2)]
+    pub initial_log_level: i32,
+    #[export(flags = (Engine, Device, Asset, Bank, Streaming, Mixing, Spatial))]
+    #[init(val = 127)]
+    pub initial_log_categories: i32,
+    #[export]
+    #[init(val = true)]
+    pub log_to_console: bool,
+    log_capture: diagnostics::LogCapture,
     control: Option<EngineControl>,
     player: Option<Gd<AudioStreamPlayer>>,
     stream: Option<Gd<MiddlewareAudioStream>>,
@@ -281,6 +293,7 @@ fn issue(
 fn issue_row(d: &BankDiagnostic) -> VarDictionary {
     let mut row = VarDictionary::new();
     row.set("severity", if d.warning { "warning" } else { "error" });
+    row.set("diagnostic_code", d.diagnostic_code() as i64);
     row.set("field", d.field);
     row.set("reason", d.reason.as_str());
     row.set("suggestion", d.suggestion);
@@ -321,6 +334,8 @@ impl INode for KokoroAudioManager {
     fn process(&mut self, _delta: f64) {
         if let Some(control) = &self.control {
             control.maintain();
+            control.dispatch_traces(256);
+            self.log_capture.process(control, self.log_to_console, 32);
             while let Some(emitter) = self.retired_emitters.last().copied() {
                 match control.destroy_emitter(emitter) {
                     Err(kokoro::engine::EngineError::CommandQueueFull) => break,
@@ -339,6 +354,35 @@ impl INode for KokoroAudioManager {
 
 #[godot_api]
 impl KokoroAudioManager {
+    #[constant]
+    pub const LOG_OFF: i32 = kokoro::engine::LogLevel::Off as i32;
+    #[constant]
+    pub const LOG_ERROR: i32 = kokoro::engine::LogLevel::Error as i32;
+    #[constant]
+    pub const LOG_WARN: i32 = kokoro::engine::LogLevel::Warn as i32;
+    #[constant]
+    pub const LOG_INFO: i32 = kokoro::engine::LogLevel::Info as i32;
+    #[constant]
+    pub const LOG_DEBUG: i32 = kokoro::engine::LogLevel::Debug as i32;
+    #[constant]
+    pub const LOG_TRACE: i32 = kokoro::engine::LogLevel::Trace as i32;
+    #[constant]
+    pub const LOG_ENGINE: i32 = kokoro::engine::LogCategory::Engine as i32;
+    #[constant]
+    pub const LOG_DEVICE: i32 = kokoro::engine::LogCategory::Device as i32;
+    #[constant]
+    pub const LOG_ASSET: i32 = kokoro::engine::LogCategory::Asset as i32;
+    #[constant]
+    pub const LOG_BANK: i32 = kokoro::engine::LogCategory::Bank as i32;
+    #[constant]
+    pub const LOG_STREAMING: i32 = kokoro::engine::LogCategory::Streaming as i32;
+    #[constant]
+    pub const LOG_MIXING: i32 = kokoro::engine::LogCategory::Mixing as i32;
+    #[constant]
+    pub const LOG_SPATIAL: i32 = kokoro::engine::LogCategory::Spatial as i32;
+    #[constant]
+    pub const LOG_ALL: i32 = LogFilter::ALL as i32;
+
     /// Start a fresh runtime after shutdown. Already running managers are unchanged.
     /// Call before new emitters enter the tree. Handles from a prior run are invalid.
     #[func]
@@ -361,6 +405,14 @@ impl KokoroAudioManager {
             max_block_size: 512,
         };
         let mut config = EngineConfig::new(audio);
+        let Some(filter) = LogFilter::new(
+            self.initial_log_level as u32,
+            self.initial_log_categories as u32,
+        ) else {
+            godot_error!("Kokoro: invalid log filter");
+            return false;
+        };
+        config.log_filter = filter;
         config.max_voices = 128;
         config.max_buses = 64;
         if self.max_effect_memory_bytes != 0 {
@@ -395,7 +447,7 @@ impl KokoroAudioManager {
         // Complete the bank transaction before exposing a playback to AudioServer.
         self.control = Some(control);
         if !self.register_all_events() {
-            self.control = None;
+            self.release_runtime();
             return false;
         }
 
@@ -430,11 +482,18 @@ impl KokoroAudioManager {
         self.player = Some(player);
         self.stream = Some(stream);
         if !started {
-            godot_error!("Kokoro: failed to start output stream");
+            if let Some(c) = &self.control {
+                c.report_diagnostic(
+                    LogCode::DeviceFailed,
+                    "AudioServer",
+                    "output",
+                    None,
+                    "failed to start output stream",
+                );
+            }
             self.release_runtime();
             return false;
         }
-        godot_print!("Kokoro: engine started at {sample_rate} Hz, 2 ch");
         true
     }
 
@@ -447,7 +506,7 @@ impl KokoroAudioManager {
         match control.play_event_with(&name.to_string(), options) {
             Ok(handle) => handle.raw() as i64,
             Err(err) => {
-                godot_error!("Kokoro: play_event('{}') failed: {err}", name);
+                self.report_error(&format!("play_event('{name}')"), &err);
                 0
             }
         }
@@ -460,7 +519,7 @@ impl KokoroAudioManager {
         match control.add_voice_effect(VoiceHandle(voice.max(0) as u64), effect) {
             Ok(()) => true,
             Err(err) => {
-                godot_error!("Kokoro: add voice effect failed: {err}");
+                self.report_error("add voice effect", &err);
                 false
             }
         }
@@ -564,7 +623,7 @@ impl KokoroAudioManager {
         match control.play_event_with(&name.to_string(), options) {
             Ok(handle) => handle.raw() as i64,
             Err(err) => {
-                godot_error!("Kokoro: play_event_at('{}') failed: {err}", name);
+                self.report_error(&format!("play_event_at('{name}')"), &err);
                 0
             }
         }
@@ -579,7 +638,7 @@ impl KokoroAudioManager {
         match control.seek_voice(VoiceHandle(voice.max(0) as u64), position_seconds) {
             Ok(()) => true,
             Err(err) => {
-                godot_error!("Kokoro: seek_voice failed: {err}");
+                self.report_error("seek_voice", &err);
                 false
             }
         }
@@ -599,7 +658,7 @@ impl KokoroAudioManager {
         match control.schedule_event_with(&name.to_string(), at_sample.max(0) as u64, options) {
             Ok(handle) => handle.raw() as i64,
             Err(err) => {
-                godot_error!("Kokoro: schedule_event('{}') failed: {err}", name);
+                self.report_error(&format!("schedule_event('{name}')"), &err);
                 0
             }
         }
@@ -622,7 +681,7 @@ impl KokoroAudioManager {
             .ok()
             .and_then(|code| LatePolicy::from_code(code, grid.max(0) as u64))
         else {
-            godot_error!("Kokoro: invalid late policy or grid");
+            self.host_error("schedule", "invalid late policy or grid");
             return 0;
         };
         match c.schedule_event_with_policy(
@@ -633,7 +692,7 @@ impl KokoroAudioManager {
         ) {
             Ok(h) => h.raw() as i64,
             Err(e) => {
-                godot_error!("Kokoro: schedule_event_with_policy: {e}");
+                self.report_error("schedule_event_with_policy", &e);
                 0
             }
         }
@@ -652,14 +711,14 @@ impl KokoroAudioManager {
             return 0;
         };
         let Some(id) = checked_emitter_id(emitter_id) else {
-            godot_error!("Kokoro: invalid emitter id: {emitter_id}");
+            self.host_error("emitter", &format!("invalid emitter id: {emitter_id}"));
             return 0;
         };
         let options = options.on_emitter(id);
         match control.play_event_with(&name.to_string(), options) {
             Ok(handle) => handle.raw() as i64,
             Err(err) => {
-                godot_error!("Kokoro: play_event_from_emitter('{}') failed: {err}", name);
+                self.report_error(&format!("play_event_from_emitter('{name}')"), &err);
                 0
             }
         }
@@ -672,7 +731,7 @@ impl KokoroAudioManager {
             return false;
         };
         voice > 0
-            && report(
+            && self.report(
                 "set_voice_spatial_profile",
                 control
                     .set_voice_spatial_profile(VoiceHandle(voice as u64), options.spatial_profile),
@@ -683,7 +742,7 @@ impl KokoroAudioManager {
     #[func]
     fn stop(&self, voice: i64) {
         if let Some(control) = &self.control {
-            report("stop", control.stop(VoiceHandle(voice.max(0) as u64)));
+            self.report("stop", control.stop(VoiceHandle(voice.max(0) as u64)));
         }
     }
 
@@ -705,7 +764,7 @@ impl KokoroAudioManager {
         if let Some(control) = &self.control
             && let Err(err) = control.stop_with_fade(VoiceHandle(voice.max(0) as u64), fade_ms)
         {
-            godot_error!("Kokoro: stop_with_fade failed: {err}");
+            self.report_error("stop_with_fade", &err);
         }
     }
 
@@ -713,7 +772,7 @@ impl KokoroAudioManager {
     #[func]
     fn stop_all(&self) {
         if let Some(control) = &self.control {
-            report("stop_all", control.stop_all());
+            self.report("stop_all", control.stop_all());
         }
     }
 
@@ -721,7 +780,7 @@ impl KokoroAudioManager {
     #[func]
     fn pause(&self, voice: i64) {
         if let Some(control) = &self.control {
-            report("pause", control.pause(VoiceHandle(voice.max(0) as u64)));
+            self.report("pause", control.pause(VoiceHandle(voice.max(0) as u64)));
         }
     }
 
@@ -729,7 +788,7 @@ impl KokoroAudioManager {
     #[func]
     fn resume(&self, voice: i64) {
         if let Some(control) = &self.control {
-            report("resume", control.resume(VoiceHandle(voice.max(0) as u64)));
+            self.report("resume", control.resume(VoiceHandle(voice.max(0) as u64)));
         }
     }
 
@@ -737,7 +796,7 @@ impl KokoroAudioManager {
     #[func]
     fn set_voice_volume(&self, voice: i64, volume: f32) {
         if let Some(control) = &self.control {
-            report(
+            self.report(
                 "set_voice_volume",
                 control.set_voice_volume(VoiceHandle(voice.max(0) as u64), volume),
             );
@@ -748,7 +807,7 @@ impl KokoroAudioManager {
     #[func]
     fn set_voice_virtual(&self, voice: i64, virtualized: bool) -> bool {
         self.control.as_ref().is_some_and(|control| {
-            report(
+            self.report(
                 "set_voice_virtual",
                 control.set_voice_virtual(VoiceHandle(voice.max(0) as u64), virtualized),
             )
@@ -803,7 +862,7 @@ impl KokoroAudioManager {
     #[func]
     fn set_voice_pitch(&self, voice: i64, pitch: f32) {
         if let Some(control) = &self.control {
-            report(
+            self.report(
                 "set_voice_pitch",
                 control.set_voice_pitch(VoiceHandle(voice.max(0) as u64), pitch),
             );
@@ -814,7 +873,7 @@ impl KokoroAudioManager {
     #[func]
     fn set_voice_position(&self, voice: i64, position: Vector3) {
         if let Some(control) = &self.control {
-            report(
+            self.report(
                 "set_voice_position",
                 control.set_voice_position(
                     VoiceHandle(voice.max(0) as u64),
@@ -834,7 +893,7 @@ impl KokoroAudioManager {
         if let Some(control) = &self.control
             && let Err(err) = control.set_bus_volume(bus_id, volume)
         {
-            godot_error!("Kokoro: set_bus_volume('{name}') failed: {err}");
+            self.report_error(&format!("set_bus_volume('{name}')"), &err);
         }
     }
 
@@ -846,7 +905,7 @@ impl KokoroAudioManager {
             return;
         };
         if let Some(control) = &self.control {
-            report("set_bus_mute", control.set_bus_mute(bus_id, muted));
+            self.report("set_bus_mute", control.set_bus_mute(bus_id, muted));
         }
     }
 
@@ -858,7 +917,7 @@ impl KokoroAudioManager {
             return;
         };
         if let Some(control) = &self.control {
-            report("set_bus_solo", control.set_bus_solo(bus_id, solo));
+            self.report("set_bus_solo", control.set_bus_solo(bus_id, solo));
         }
     }
 
@@ -878,7 +937,10 @@ impl KokoroAudioManager {
         if let Some(control) = &self.control
             && let Err(err) = control.set_bus_send(source_id, target_id, gain)
         {
-            godot_error!("Kokoro: set_bus_send('{source_name}', '{target_name}') failed: {err}");
+            self.report_error(
+                &format!("set_bus_send('{source_name}', '{target_name}')"),
+                &err,
+            );
         }
     }
 
@@ -888,7 +950,7 @@ impl KokoroAudioManager {
         if let Some(control) = &self.control
             && let Err(err) = control.save_snapshot(&name.to_string())
         {
-            godot_error!("Kokoro: save_snapshot('{name}') failed: {err}");
+            self.report_error(&format!("save_snapshot('{name}')"), &err);
         }
     }
 
@@ -898,7 +960,7 @@ impl KokoroAudioManager {
         if let Some(control) = &self.control
             && let Err(err) = control.apply_snapshot(&name.to_string())
         {
-            godot_error!("Kokoro: apply_snapshot('{name}') failed: {err}");
+            self.report_error(&format!("apply_snapshot('{name}')"), &err);
         }
     }
 
@@ -914,7 +976,7 @@ impl KokoroAudioManager {
     #[func]
     fn set_parameter(&self, name: GString, value: f32) -> bool {
         self.control.as_ref().is_some_and(|control| {
-            report(
+            self.report(
                 "set_parameter",
                 control.set_parameter(&name.to_string(), value),
             )
@@ -925,7 +987,7 @@ impl KokoroAudioManager {
     #[func]
     fn set_selector(&self, name: GString, value: GString) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "set_selector",
                 c.set_selector(&name.to_string(), &value.to_string()),
             )
@@ -936,14 +998,14 @@ impl KokoroAudioManager {
     fn clear_selector(&self, name: GString) -> bool {
         self.control
             .as_ref()
-            .is_some_and(|c| report("clear_selector", c.clear_selector(&name.to_string())))
+            .is_some_and(|c| self.report("clear_selector", c.clear_selector(&name.to_string())))
     }
 
     /// Allocates a new spatial emitter id.
     #[func]
     fn create_emitter(&self) -> i64 {
         self.try_create_emitter().unwrap_or_else(|err| {
-            godot_error!("Kokoro: create_emitter failed: {err}");
+            self.report_error("create_emitter", &err);
             0
         })
     }
@@ -960,7 +1022,7 @@ impl KokoroAudioManager {
     #[func]
     pub(crate) fn destroy_emitter(&mut self, emitter: i64) {
         let Some(emitter) = checked_emitter_id(emitter) else {
-            godot_error!("Kokoro: invalid emitter id: {emitter}");
+            self.host_error("emitter", &format!("invalid emitter id: {emitter}"));
             return;
         };
         if let Some(control) = &self.control {
@@ -968,7 +1030,7 @@ impl KokoroAudioManager {
                 Err(kokoro::engine::EngineError::CommandQueueFull) => {
                     self.retired_emitters.push(emitter)
                 }
-                Err(err) => godot_error!("Kokoro: destroy_emitter failed: {err}"),
+                Err(err) => self.report_error("destroy_emitter", &err),
                 Ok(()) => {}
             }
         }
@@ -1003,11 +1065,11 @@ impl KokoroAudioManager {
     #[func]
     pub(crate) fn set_emitter_position(&self, emitter: i64, position: Vector3) {
         let Some(emitter) = checked_emitter_id(emitter) else {
-            godot_error!("Kokoro: invalid emitter id: {emitter}");
+            self.host_error("emitter", &format!("invalid emitter id: {emitter}"));
             return;
         };
         if let Some(control) = &self.control {
-            report(
+            self.report(
                 "set_emitter_position",
                 control.set_emitter_position(emitter, [position.x, position.y, position.z]),
             );
@@ -1018,7 +1080,7 @@ impl KokoroAudioManager {
     #[func]
     pub(crate) fn set_listener(&self, position: Vector3, forward: Vector3, up: Vector3) {
         if let Some(control) = &self.control {
-            report(
+            self.report(
                 "set_listener",
                 control.set_listener_pose(
                     [position.x, position.y, position.z],
@@ -1229,7 +1291,7 @@ impl KokoroAudioManager {
             &param_name.to_string(),
             value,
         ) {
-            godot_error!("Kokoro: set_bus_effect_param('{name}') failed: {err}");
+            self.report_error(&format!("set_bus_effect_param('{name}')"), &err);
         }
     }
 
@@ -1254,7 +1316,7 @@ impl KokoroAudioManager {
         match control.set_bus_effect_param_at(bus, index as usize, &param.to_string(), value) {
             Ok(()) => true,
             Err(err) => {
-                godot_error!("Kokoro: set_bus_effect_param_at failed: {err}");
+                self.report_error("set_bus_effect_param_at", &err);
                 false
             }
         }
@@ -1284,71 +1346,6 @@ impl KokoroAudioManager {
         };
         c.set_playback_diagnostics(enabled);
         true
-    }
-
-    /// Drain at most one ring capacity into a new user:// file on the caller thread.
-    #[func]
-    fn export_voice_trace(&self, path: GString) -> i64 {
-        let Some(c) = &self.control else {
-            return -1;
-        };
-        if !valid_trace_path(&path.to_string()) {
-            return -1;
-        }
-        let file = ProjectSettings::singleton()
-            .globalize_path(&path)
-            .to_string();
-        let result =
-            std::fs::File::create_new(file).and_then(|f| export_pending(c, BufWriter::new(f)));
-        match result {
-            Ok(count) => count as i64,
-            Err(err) => {
-                godot_warn!("Kokoro: cannot export trace '{path}': {err}");
-                -1
-            }
-        }
-    }
-
-    /// Returns one playback/execution notification, or an empty dictionary.
-    #[func]
-    fn poll_voice_event(&self) -> VarDictionary {
-        let mut result = VarDictionary::new();
-        if let Some(trace) = self
-            .control
-            .as_ref()
-            .and_then(EngineControl::poll_voice_trace)
-        {
-            let event = trace.event;
-            result.set("voice", event.handle.raw() as i64);
-            if let Some(instance) = trace.instance {
-                result.set("instance", instance.0 as i64);
-            }
-            if let Some(id) = trace.object {
-                result.set("object_id", id.0 as i64);
-            }
-            if let Some(id) = trace.event_id {
-                result.set("event_id", id.0 as i64);
-            }
-            if let Some(id) = trace.bus {
-                result.set("bus_id", id.0 as i64);
-            }
-            if let Some(id) = trace.asset_id {
-                result.set("asset_id", id.0 as i64);
-                result.set("asset_revision", trace.asset_revision as i64);
-            }
-            if let Some(frame) = trace.requested_sample {
-                result.set("requested_sample", frame as i64);
-            }
-            result.set("sample_position", event.sample_position as i64);
-            if let Some(cause) = event.transition {
-                result.set("transition", format!("{cause:?}"));
-            }
-            result.set("kind", format!("{:?}", event.kind));
-            if let Some(reason) = event.reason {
-                result.set("reason", format!("{reason:?}"));
-            }
-        }
-        result
     }
 
     /// Removes a send without implicitly creating either bus.
@@ -1389,6 +1386,7 @@ impl KokoroAudioManager {
         let events: Vec<_> = bank.bind().events.iter_shared().collect();
         let mut issues = Vec::new();
         let mut update = c.begin_bank_update();
+        update.set_staging_logging(false);
         let mut new_buses = HashSet::new();
         let mut origins = HashMap::new();
         for (index, entry) in events.iter().enumerate() {
@@ -1485,7 +1483,7 @@ impl KokoroAudioManager {
         };
         self.control
             .as_ref()
-            .is_some_and(|c| report("set_user_volume", c.set_user_volume(id, value)))
+            .is_some_and(|c| self.report("set_user_volume", c.set_user_volume(id, value)))
     }
     #[func]
     fn push_snapshot(&self, name: GString, priority: i32, weight: f32, fade_ms: f32) -> i64 {
@@ -1535,7 +1533,7 @@ impl KokoroAudioManager {
         match c.push_mix_layer(&[(id, db)], fade_ms) {
             Ok(id) => id.0 as i64,
             Err(e) => {
-                godot_error!("Kokoro: push_mix_layer: {e}");
+                self.report_error("push_mix_layer", &e);
                 0
             }
         }
@@ -1543,7 +1541,7 @@ impl KokoroAudioManager {
     #[func]
     fn set_mix_layer_weight(&self, id: i64, weight: f32, fade_ms: f32) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "set_mix_layer_weight",
                 c.set_mix_layer_weight(kokoro::engine::MixLayerId(id as u64), weight, fade_ms),
             )
@@ -1552,7 +1550,7 @@ impl KokoroAudioManager {
     #[func]
     fn pop_mix_layer(&self, id: i64, fade_ms: f32) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "pop_mix_layer",
                 c.pop_mix_layer(kokoro::engine::MixLayerId(id as u64), fade_ms),
             )
@@ -1573,7 +1571,7 @@ impl KokoroAudioManager {
     #[func]
     fn set_attenuation_position(&self, position: Vector3) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "set_attenuation_position",
                 c.set_attenuation_position(Some(position.to_array())),
             )
@@ -1583,7 +1581,7 @@ impl KokoroAudioManager {
     fn follow_listener_for_attenuation(&self) -> bool {
         self.control
             .as_ref()
-            .is_some_and(|c| report("follow_listener", c.set_attenuation_position(None)))
+            .is_some_and(|c| self.report("follow_listener", c.set_attenuation_position(None)))
     }
     #[func]
     fn create_audio_object(&self) -> i64 {
@@ -1593,7 +1591,7 @@ impl KokoroAudioManager {
         match c.create_audio_object() {
             Ok(id) => id.0 as i64,
             Err(e) => {
-                godot_error!("Kokoro: create_audio_object: {e}");
+                self.report_error("create_audio_object", &e);
                 0
             }
         }
@@ -1601,7 +1599,7 @@ impl KokoroAudioManager {
     #[func]
     fn destroy_audio_object(&self, object: i64) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "destroy_audio_object",
                 c.destroy_audio_object(AudioObjectId(object as u64)),
             )
@@ -1610,7 +1608,7 @@ impl KokoroAudioManager {
     #[func]
     fn set_object_selector(&self, object: i64, name: GString, value: GString) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "set_object_selector",
                 c.set_object_selector(
                     AudioObjectId(object as u64),
@@ -1623,7 +1621,7 @@ impl KokoroAudioManager {
     #[func]
     fn set_object_parameter(&self, object: i64, name: GString, value: f32) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "set_object_parameter",
                 c.set_object_parameter(AudioObjectId(object as u64), &name.to_string(), value),
             )
@@ -1632,7 +1630,7 @@ impl KokoroAudioManager {
     #[func]
     fn clear_object_parameter(&self, object: i64, name: GString) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "clear_object_parameter",
                 c.clear_object_parameter(AudioObjectId(object as u64), &name.to_string()),
             )
@@ -1641,7 +1639,7 @@ impl KokoroAudioManager {
     #[func]
     fn clear_object_selector(&self, object: i64, name: GString) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "clear_object_selector",
                 c.clear_object_selector(AudioObjectId(object as u64), &name.to_string()),
             )
@@ -1650,7 +1648,7 @@ impl KokoroAudioManager {
     #[func]
     fn clear_instance_parameter(&self, id: i64, name: GString) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "clear_instance_parameter",
                 c.clear_instance_parameter(EventInstanceId(id as u64), &name.to_string()),
             )
@@ -1659,7 +1657,7 @@ impl KokoroAudioManager {
     #[func]
     fn set_object_importance(&self, object: i64, bias: i32) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "set_object_importance",
                 c.set_object_importance(AudioObjectId(object as u64), bias.clamp(-255, 255) as i16),
             )
@@ -1790,7 +1788,7 @@ impl KokoroAudioManager {
         }
         if emitter != 0 {
             let Some(id) = checked_emitter_id(emitter) else {
-                godot_error!("Kokoro: invalid emitter id: {emitter}");
+                self.host_error("emitter", &format!("invalid emitter id: {emitter}"));
                 return 0;
             };
             params.options = params.options.on_emitter(id);
@@ -1802,7 +1800,7 @@ impl KokoroAudioManager {
                     .ok()
                     .and_then(|code| LatePolicy::from_code(code, grid.max(0) as u64))
                 else {
-                    godot_error!("Kokoro: invalid late policy or grid");
+                    self.host_error("schedule", "invalid late policy or grid");
                     return 0;
                 };
                 let Ok(at) = u64::try_from(at) else {
@@ -1815,7 +1813,7 @@ impl KokoroAudioManager {
         match result {
             Ok(instance) => instance.id.0 as i64,
             Err(e) => {
-                godot_error!("Kokoro: submit instance: {e}");
+                self.report_error("submit instance", &e);
                 0
             }
         }
@@ -1823,7 +1821,7 @@ impl KokoroAudioManager {
     #[func]
     fn set_instance_parameter(&self, id: i64, name: GString, value: f32) -> bool {
         self.control.as_ref().is_some_and(|c| {
-            report(
+            self.report(
                 "set_instance_parameter",
                 c.set_instance_parameter(EventInstanceId(id as u64), &name.to_string(), value),
             )
@@ -1831,9 +1829,9 @@ impl KokoroAudioManager {
     }
     #[func]
     fn stop_instance(&self, id: i64) -> bool {
-        self.control
-            .as_ref()
-            .is_some_and(|c| report("stop_instance", c.stop_instance(EventInstanceId(id as u64))))
+        self.control.as_ref().is_some_and(|c| {
+            self.report("stop_instance", c.stop_instance(EventInstanceId(id as u64)))
+        })
     }
 }
 
@@ -1843,21 +1841,6 @@ fn valid_trace_path(path: &str) -> bool {
             && !name.contains(['\\', ':'])
             && name.split('/').all(|s| !matches!(s, "" | "." | ".."))
     })
-}
-
-fn export_pending(c: &EngineControl, mut writer: impl Write) -> std::io::Result<usize> {
-    let logical = c
-        .voice_management_config()
-        .map_or(c.config().max_voices, |m| m.max_logical_voices);
-    let mut count = 0;
-    for row in
-        std::iter::from_fn(|| c.poll_voice_trace()).take(c.config().max_commands + logical + 16)
-    {
-        row.write_json_line(&mut writer)?;
-        count += 1;
-    }
-    writer.flush()?;
-    Ok(count)
 }
 
 #[test]
@@ -1876,7 +1859,7 @@ fn trace_paths_are_user_files_only() {
 }
 
 #[test]
-fn trace_export_preserves_frame_zero_and_consumes_the_shared_ring() {
+fn trace_export_preserves_frame_zero_and_game_notifications() {
     let (c, mut r) = create_engine(EngineConfig::default()).unwrap();
     let id = c
         .register_asset_buffer(None, kokoro::types::AudioBuffer::new(1, 1024), 48000)
@@ -1887,13 +1870,15 @@ fn trace_export_preserves_frame_zero_and_consumes_the_shared_ring() {
     )
     .unwrap();
     c.set_playback_diagnostics(true);
+    let recording = c.subscribe_trace(16).unwrap();
     c.set_bus_mute(BusId::MASTER, true).unwrap();
     let actor = c.create_audio_object().unwrap();
     c.schedule_instance("step", actor, Default::default(), 0, LatePolicy::Skip)
         .unwrap();
     r.render_block(64);
     let mut out = Vec::new();
-    assert_eq!(export_pending(&c, &mut out).unwrap(), 3);
+    assert_eq!(c.dispatch_traces(16), 3);
+    assert_eq!(c.write_trace_jsonl(recording, 16, &mut out).unwrap(), 3);
     let text = String::from_utf8(out).unwrap();
     assert_eq!(text.lines().count(), 3);
     assert!(
@@ -1901,18 +1886,32 @@ fn trace_export_preserves_frame_zero_and_consumes_the_shared_ring() {
             .all(|line| line.contains("\"requested_sample\":0"))
     );
     assert!(text.contains("\"kind\":\"RouteMuted\""));
-    assert!(c.poll_voice_trace().is_none());
-}
-
-fn report(operation: &str, result: Result<(), EngineError>) -> bool {
-    if let Err(err) = result {
-        godot_error!("Kokoro: {operation} failed: {err}");
-        return false;
-    }
-    true
+    assert_eq!(std::iter::from_fn(|| c.poll_voice_trace()).count(), 3);
+    assert_eq!(c.trace_stats(recording).unwrap().pending, 0);
 }
 
 impl KokoroAudioManager {
+    fn host_error(&self, operation: &str, message: &str) {
+        if let Some(control) = &self.control {
+            control.report_diagnostic(LogCode::HostOperationFailed, operation, "", None, message);
+        }
+    }
+
+    fn report_error(&self, operation: &str, err: &EngineError) {
+        // Queue saturation already has one structured, rate-limited core source.
+        if !matches!(err, EngineError::CommandQueueFull) {
+            self.host_error(operation, &err.to_string());
+        }
+    }
+
+    fn report(&self, operation: &str, result: Result<(), EngineError>) -> bool {
+        if let Err(err) = result {
+            self.report_error(operation, &err);
+            return false;
+        }
+        true
+    }
+
     fn build_voice_management(&self, real_voices: usize) -> Option<VoiceManagementConfig> {
         let logical = if self.max_logical_voices <= 0 {
             real_voices.saturating_mul(4).max(512)
@@ -1977,6 +1976,8 @@ impl KokoroAudioManager {
         }
         self.player = None;
         self.stream = None;
+        self.flush_logs();
+        self.log_capture = Default::default();
         self.control = None;
         self.retired_emitters.clear();
     }
@@ -1989,7 +1990,7 @@ impl KokoroAudioManager {
             return;
         };
         if let Err(err) = control.add_bus_effect(bus_id, effect) {
-            godot_error!("Kokoro: add_effect('{bus}') failed: {err}");
+            self.report_error(&format!("add_effect('{bus}')"), &err);
         }
     }
 
@@ -2004,7 +2005,7 @@ impl KokoroAudioManager {
         match control.create_bus(name, None) {
             Ok(id) => Some(id),
             Err(err) => {
-                godot_error!("Kokoro: failed to create bus '{name}': {err}");
+                self.report_error(&format!("failed to create bus '{name}'"), &err);
                 None
             }
         }
@@ -2014,7 +2015,9 @@ impl KokoroAudioManager {
         let mut events: Vec<_> = self.events.iter_shared().collect();
         for bank in self.banks.iter_shared() {
             let Some(bank) = bank else {
-                godot_error!("Kokoro: null AudioBank");
+                if let Some(c) = &self.control {
+                    c.report_diagnostic(LogCode::BankInvalid, "", "banks", None, "null AudioBank");
+                }
                 return false;
             };
             events.extend(bank.bind().events.iter_shared());
@@ -2027,9 +2030,10 @@ impl KokoroAudioManager {
             return false;
         };
         let mut update = c.begin_bank_update();
+        update.set_staging_logging(false);
         for entry in events {
             let Some(event) = entry else {
-                godot_error!("Kokoro: null AudioEvent");
+                c.report_diagnostic(LogCode::BankInvalid, "", "events", None, "null AudioEvent");
                 return false;
             };
             let mut issues = Vec::new();
@@ -2043,13 +2047,18 @@ impl KokoroAudioManager {
             );
             if !issues.is_empty() {
                 for d in issues {
-                    godot_error!(
-                        "Kokoro: {} {} {:?}: {}. {}",
-                        definition.name,
+                    let code = d.diagnostic_code();
+                    c.report_diagnostic(
+                        code,
+                        &definition.name,
                         d.field,
-                        d.asset,
-                        d.reason,
-                        d.suggestion
+                        d.clip,
+                        &format!(
+                            "{} {}. {}",
+                            d.asset.as_deref().unwrap_or(""),
+                            d.reason,
+                            d.suggestion
+                        ),
                     );
                 }
                 return false;
@@ -2058,25 +2067,18 @@ impl KokoroAudioManager {
                 return false;
             };
             definition.bus = bus;
-            if !report("stage event", update.add_event(definition)) {
+            if let Err(e) = update.add_event(definition) {
+                c.report_diagnostic(
+                    LogCode::BankInvalid,
+                    &event.bind().event_name.to_string(),
+                    "events",
+                    None,
+                    &e.to_string(),
+                );
                 return false;
             }
         }
-        match c.commit_bank_update(update) {
-            Ok(ids) => {
-                for (entry, id) in events.iter().flatten().zip(ids) {
-                    godot_print!(
-                        "Kokoro: registered event '{}' ({id:?})",
-                        entry.bind().event_name
-                    );
-                }
-                true
-            }
-            Err(err) => {
-                godot_error!("Kokoro: bank update failed: {err}");
-                false
-            }
-        }
+        c.commit_bank_update(update).is_ok()
     }
 
     fn compile_event(

@@ -15,7 +15,7 @@ func run(
 			print("[SMOKE] FAIL: unexpected audio driver: ", driver, " (", arg, ")")
 			return false
 	print("[SMOKE] AudioManager children including internal output: ", manager.get_child_count(true))
-	if not _check_bank(manager) or not manager.set_playback_diagnostics(true):
+	if not _check_bank(manager) or not _check_logs(manager) or not manager.set_playback_diagnostics(true):
 		print("[SMOKE] FAIL: bank diagnostics or diagnostic switch")
 		return false
 	manager.set_parameter("MusicEnergy", 0.75)
@@ -334,16 +334,55 @@ func _check_selectors(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	print("[SMOKE] selector scopes and local inputs: ", ok, " restored peak=", restored)
 	return manager.destroy_audio_object(actor) and ok and restored > 0.0
 
+func _check_logs(manager: KokoroAudioManager) -> bool:
+	# Exercise a deliberate resource failure without failing the console smoke check.
+	manager.log_to_console = false
+	manager.flush_logs()
+	var ok := manager.set_log_capture(16) and not manager.set_log_filter(9)
+	var bad := AudioEvent.new()
+	bad.event_name = "Broken.Selector"
+	bad.clips = PackedStringArray(["res://audio/footstep.wav"])
+	var condition := KokoroSelectorRequirement.new()
+	condition.name = "Surface"
+	bad.selector_requirements = [condition]
+	var before: Dictionary = manager.diagnostic_stats()
+	ok = ok and manager.set_log_filter(KokoroAudioManager.LOG_WARN, KokoroAudioManager.LOG_ASSET) and not manager.add_event(bad)
+	ok = ok and manager.set_log_filter(KokoroAudioManager.LOG_WARN, KokoroAudioManager.LOG_BANK)
+	for i in 3:
+		ok = not manager.add_event(bad) and ok
+	manager.flush_logs()
+	var first: Dictionary = manager.poll_log()
+	var repeats: Dictionary = manager.poll_log()
+	var after: Dictionary = manager.diagnostic_stats()
+	ok = ok and first.get("code") == 4001 and first.get("category") == "Bank" and first.get("level") == "Error"
+	ok = ok and first.get("resource") == bad.event_name and first.get("clip") == 0 and first.get("field") == "selector_requirements"
+	ok = ok and first.message.contains("selector_requirements[0]") and first.message.contains("footstep.wav")
+	ok = ok and first.get("count") == 1 and repeats.get("summary") and repeats.get("count") == 2
+	ok = ok and after.merged_logs - before.merged_logs == 2 and after.filtered_logs > before.filtered_logs
+	ok = ok and manager.poll_log().is_empty() and manager.set_log_capture(0)
+	manager.set_log_filter(KokoroAudioManager.LOG_WARN)
+	manager.log_to_console = true
+	print("[SMOKE] structured logs: ", ok, " code=", first.get("code"), " repeats=", repeats.get("count"))
+	return ok
+
 func _check_trace(scene: Node, manager: KokoroAudioManager) -> bool:
 	var demo = scene.object_demo
+	var recorder := manager.subscribe_trace(256)
+	var profiler := manager.subscribe_trace(256)
+	var stalled := manager.subscribe_trace(1)
+	if recorder == 0 or profiler == 0 or stalled == 0:
+		return false
 	var pair: Dictionary = demo.schedule_missing_step()
 	if pair.is_empty():
 		return false
 	await scene.get_tree().create_timer(0.4).timeout
 	var started := false
 	var rejected := false
+	var game := {}
 	var row := manager.poll_voice_event()
 	while not row.is_empty():
+		if row.get("instance") in [pair.a, pair.b]:
+			game[row.sequence] = row
 		if row.get("instance") == pair.a and row.kind == "Started":
 			started = row.object_id == demo.actor_a and row.requested_sample == pair.frame and row.sample_position == pair.frame and row.asset_id > 0 and row.asset_revision == 1 and row.bus_id > 0
 		if row.get("instance") == pair.b and row.kind == "Rejected":
@@ -355,12 +394,33 @@ func _check_trace(scene: Node, manager: KokoroAudioManager) -> bool:
 	var muted := manager.post_event("SFX.Footstep", demo.actor_b, 0)
 	await scene.get_tree().create_timer(0.1).timeout
 	manager.set_bus_mute("SFX", false)
-	if muted <= 0 or manager.export_voice_trace("res://forbidden.jsonl") != -1:
+	if muted <= 0 or manager.export_voice_trace("res://forbidden.jsonl", recorder) != -1:
 		return false
 	var path := "user://smoke-%d-%d.jsonl" % [OS.get_process_id(), Time.get_ticks_usec()]
-	var count := manager.export_voice_trace(path)
+	var count := manager.export_voice_trace(path, recorder)
 	if count < 1:
 		return false
+	# create_new must reject this path and leave the profiler cursor untouched.
+	manager.log_to_console = false
+	manager.set_log_capture(4)
+	var pending: int = manager.trace_stats(profiler).pending
+	var failed := manager.export_voice_trace(path, profiler) == -1
+	manager.flush_logs()
+	var error: Dictionary = manager.poll_log()
+	manager.set_log_capture(0)
+	manager.log_to_console = true
+	if not failed or error.get("code") != 1004 or manager.trace_stats(profiler).pending != pending:
+		return false
+	var copy := {}
+	for item in manager.read_trace(profiler, 256):
+		copy[item.sequence] = item
+	var loss: Dictionary = manager.trace_stats(stalled)
+	var isolated: bool = loss.dropped > 0 and manager.trace_stats(profiler).dropped == 0 and manager.trace_stats().dropped == 0
+	if not isolated or manager.diagnostic_stats().dropped_notifications != 0:
+		return false
+	for id in [stalled, profiler, recorder]:
+		if not manager.unsubscribe_trace(id) or not manager.trace_stats(id).is_empty():
+			return false
 	var lines := FileAccess.get_file_as_string(path).split("\n", false)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 	var found := false
@@ -368,10 +428,23 @@ func _check_trace(scene: Node, manager: KokoroAudioManager) -> bool:
 		var record = JSON.parse_string(line)
 		if not record is Dictionary:
 			return false
+		var seq := int(record.sequence)
+		if not copy.has(seq) or copy[seq].session_id != record.session_id or copy[seq].kind != record.kind:
+			return false
+		if game.has(seq):
+			var observed: Dictionary = game[seq]
+			if observed.instance != record.instance_id or observed.object_id != record.object_id or observed.voice != record.handle:
+				return false
+			if observed.kind != record.kind or observed.get("reason") != record.reason or observed.session_id != record.session_id:
+				return false
+			if observed.requested_sample != record.requested_sample or observed.sample_position != record.sample_position:
+				return false
+			game.erase(seq)
 		if record.instance_id == muted and record.kind == "RouteMuted":
 			found = record.object_id == demo.actor_b and record.handle > 0 and record.asset_id > 0
 	print("[SMOKE] footsteps: ", pair, " started=", started, " conditions=", rejected, " route_muted=", found, " exported=", count)
-	return found and count == lines.size()
+	print("[SMOKE] trace fanout: ", game.is_empty(), " stalled loss=", loss.dropped, " failed export retained=", pending)
+	return game.is_empty() and found and count == lines.size()
 
 func _check_profiles_and_fader(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	var emitter := manager.create_emitter()

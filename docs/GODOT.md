@@ -2,7 +2,7 @@
 
 Kokoro 将 Godot 作为第一个官方宿主，但核心运行时完全独立。Godot 侧只负责场景、输入、节点生命周期与 `AudioServer` 输出回调；音频事件、Voice、Mixer、DSP 与空间化都在 Rust Runtime 内完成。
 
-本指南使用 0.7 前置 A 开发版接口。请配套构建插件、脚本与资源。已发布的 0.6.1 对应[当时的接入指南](https://github.com/xmimu/kokoro-godot/blob/v0.6.1/docs/GODOT.md)。
+本指南使用 0.7 开发版接口。请配套构建插件、脚本与资源。已发布的 0.6.1 对应[当时的接入指南](https://github.com/xmimu/kokoro-godot/blob/v0.6.1/docs/GODOT.md)。
 
 ---
 
@@ -859,23 +859,59 @@ if not AudioManager.load_hrtf_bank(path, 32768, true):
 
 Demo 另用六方向合成脉冲测试外部加载接口。安装核心的 `tools/hrtf/requirements.txt` 后可用 `python tools/make_demo_hrtf.py ../kokoro/tools/hrtf/compile_sofa.py` 重建。冒烟测试会尝试错采样率、文件及字节加载，再破坏校验和并请求不存在的文件，核对返回信号、驻留内存和关闭后的回收。其他采样率检查参数化降级及错采样率拒绝，跳过合成库成功路径。
 
-### 播放诊断和导出
+### 结构化日志
+
+`KokoroAudioManager` 在主线程每帧最多取 32 条日志、分发 256 条追踪。默认在 Godot 控制台输出错误和警告。引擎创建前的配置失败直接使用 Godot 原生报错。引擎启动后，日志过滤与播放追踪可分别调整。
 
 ```gdscript
+# 只观察素材和 Bank。脚本保留 64 条副本，控制台照常输出。
+var categories := KokoroAudioManager.LOG_ASSET | KokoroAudioManager.LOG_BANK
+AudioManager.set_log_filter(KokoroAudioManager.LOG_WARN, categories)
+AudioManager.set_log_capture(64)
+# 等待主线程处理日志后读取。
+await get_tree().process_frame
+var row := AudioManager.poll_log()
+while not row.is_empty():
+    print(row.code, " ", row.resource, " ", row.field, " ", row.message)
+    row = AudioManager.poll_log()
+AudioManager.set_log_capture(0)
+AudioManager.set_log_filter(KokoroAudioManager.LOG_WARN)
+```
+
+- Inspector 的 `initial_log_level`、`initial_log_categories` 决定启动时的过滤条件。运行中调用 `set_log_filter(level, categories = 127)`，非法值返回 `false`。级别从 0 到 5 依次为 Off、Error、Warn、Info、Debug、Trace。分类位值依次为 Engine 1、Device 2、Asset 4、Bank 8、Streaming 16、Mixing 32、Spatial 64。可用 `KokoroAudioManager.LOG_*` 常量组合。
+- `log_to_console` 默认开启。脚本副本默认关闭。`set_log_capture(1..1024)` 开始新的有界捕获，传 0 释放缓冲。会话结束时丢弃副本。脚本停读不影响控制台、游戏通知或追踪录制。
+- `poll_log()` 为空时返回空字典。记录含 `session_id`、`elapsed_ms`、`level`、`category`、`code`、`name`、`resource`、`field`、可选 `clip`、`message`、`count` 和 `summary`。错误码 1003 表示命令队列满，1004 表示导出失败，3001 表示素材加载失败，4001 表示定义无效，4002 表示提交失败，5001 表示流欠载。用返回值和 `instance_status` 判断操作结果。
+- 一秒内的同类重复错误或警告会汇总。通过 `flush_logs()` 立即结束当前窗口并处理待取日志。`validate_bank()` 将问题作为数组直接返回，包含 `diagnostic_code` 和原始索引，方便制作工具展示。
+- `diagnostic_stats()` 分别提供源环丢失、日志过滤与合并、队列溢出、聚合键满、写入竞争和 `dropped_script_logs`。日志接收端不运行时仍可查询实例终态，维护工作独立执行。
+
+### 播放诊断和导出
+
+在播放前给录制和分析器各建一个订阅。游戏照常用 `poll_voice_event()`。用 `session_id` 和 `sequence` 比较不同订阅收到的同一条记录。
+
+```gdscript
+var recording := AudioManager.subscribe_trace(512)
+var profiler := AudioManager.subscribe_trace(256)
 AudioManager.set_playback_diagnostics(true)
 var target := int(AudioManager.stats().sample_position) + 4096
 var id := AudioManager.schedule_instance("SFX.Footstep", actor, 0, target, 0, 0)
 await get_tree().create_timer(0.4).timeout
+var rows := AudioManager.read_trace(profiler, 64)
 var path := "user://steps-%d.jsonl" % Time.get_ticks_usec()
-var count := AudioManager.export_voice_trace(path)
+var count := AudioManager.export_voice_trace(path, recording)
+if count >= 0:
+    AudioManager.unsubscribe_trace(recording)
+# 失败时保留 recording，换一个新路径重试。
+AudioManager.unsubscribe_trace(profiler)
 AudioManager.set_playback_diagnostics(false)
-print(id, " ", AudioManager.instance_status(id), " rows=", count, " ", path)
+print(id, " ", AudioManager.instance_status(id), " rows=", count, " profiler=", rows.size())
 ```
 
 - `schedule_instance(name, object, emitter, at_sample, policy, grid)` 返回实例 ID，失败为 0。`emitter=0` 不绑定，`at_sample` 为非负绝对引擎帧，策略与 `schedule_event_with_policy` 相同。`stats()` 增加 `sample_rate` 与 `pending_commands`。
 - `poll_voice_event()` 保留 `voice`、`instance`、`kind`、`reason`，增加 `sample_position` 和可选的 `object_id`、`event_id`、`bus_id`、`asset_id`、`asset_revision`、`requested_sample`、`transition`。按实例或 Voice 关联，条件未命中可能早于目标帧被拒绝。`Started` 只表示接纳，`Virtualized` / `Realized` 的原因看 `transition`。
 - `set_playback_diagnostics(true)` 于下个内部块启用额外状态变化通知，默认关闭。`StreamWaiting` 表示到期或恢复时仍在等待流，`StreamStarved` 为播放中欠载，`StreamReady` 和 `StreamWaitCancelled` 分别表示就绪和撤回等待。`RouteMuted` / `RouteRestored` 跟踪经父级和 Send 的估算总增益是否为零。路由可达不保证设备实际发声。
-- `export_voice_trace(path)` 在调用线程创建新的 `user://*.jsonl` 文件，父目录须已存在。返回写入行数，失败为 −1。路径无效或文件已存在时不会消费通知；写入途中失败时已取出的记录无法恢复。JSONL 使用核心的 `handle`、`instance_id` 对应字典的 `voice`、`instance`，可选字段缺失时为 `null`。一次最多读取一环容量。轮询与导出共享队列，已轮询的记录不会再导出。消费者停顿时可丢通知，用 `stats().dropped_notifications` 和 `instance_status()` 核对。
+- `subscribe_trace(capacity = 1024)` 从订阅时开始记录，失败返回 0。每引擎最多 8 个订阅，每个有 1–65536 条基础通知容量和独立的最多 256 条详细记录。`read_trace(id, limit = 64)` 每次最多取走 1024 条已分发记录，字典字段与游戏轮询相同。`unsubscribe_trace(id)` 释放缓冲，切换会话后旧 ID 无效。
+- `export_voice_trace(path, id)` 只导出指定订阅中已分发的记录，返回写入行数，失败返回 −1。路径须为父目录已存在的 `user://*.jsonl` 新文件。写入和刷新都成功后才取走数据。失败时换新路径重试，原文件可能只有部分内容。写文件在调用线程完成，建议小批录制。JSONL 的 `handle`、`instance_id` 分别对应字典的 `voice`、`instance`，可选字段缺失时为 `null`，帧 0 保留为 0。
+- `trace_stats(id)` 返回 `pending`、`capacity`、`detail_capacity`、`dropped`、`dropped_details`。省略 ID 查询游戏游标。源环丢失看 `diagnostic_stats().dropped_notifications` 和 `dropped_details`。音频回调无需等待读者。
 
 **性能抽测**：本机 Release 核心，48 kHz、立体声、256 帧、128 路常驻 PCM 循环、256 逻辑槽。20 轮交替开关，每轮预热 100 块后测 1000 块。关闭和开启各 10000 块，渲染 p50 分别为 36.90 / 37.20 µs，p99 为 73.00 / 69.80 µs。单次稳态抽测未包含通知突发、Godot 字典转换或文件 I/O，尾部差异可能来自调度噪声。
 
@@ -1008,6 +1044,6 @@ F5 的 V 在公路两端交替发车。速度 27.78 m/s，约 100 km/h，每次�
 
 ### B · 日志与播放追踪
 
-- [ ] Manager 在主线程分批读取记录，默认向 Godot 控制台输出错误和警告，按分类过滤并合并重复项。音频回调不创建字典、不拼接字符串、不调用 Godot 日志接口。维护和实例查询独立运行。
-- [ ] 替换[当前轮询与导出共用队列](#播放诊断和导出)的消费方式。脚本轮询、JSONL 录制和后续 Profiler 使用独立的有界缓冲。导出沿用 `user://`、新建文件和路径校验限制。能区分源队列溢出与单个订阅者丢失。
-- [ ] 在无界面冒烟和导出包中复现同帧双角色脚步。先同时轮询和录制，对照实例 ID、目标帧和拒播原因。再暂停录制消费、模拟文件写入失败，确认脚本仍能读到后续通知。重复退出和启动，验证旧记录不会进入新会话。0.9 再接入编辑器 Profiler。
+- [x] [主线程日志](#结构化日志)支持过滤、重复汇总、控制台和脚本捕获。音频线程只写固定大小的记录与计数。
+- [x] [游戏、录制和分析器](#播放诊断和导出)可同时读取，源环和订阅者分别统计丢失。写入失败保留原订阅。
+- [x] 在无界面冒烟和导出包中复现同帧双角色脚步。先同时轮询和录制，对照实例 ID、目标帧和拒播原因。再暂停录制消费、模拟文件写入失败，确认脚本仍能读到后续通知。重复退出和启动，验证旧记录不会进入新会话。0.9 再接入编辑器 Profiler。
