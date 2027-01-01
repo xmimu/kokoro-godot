@@ -6,6 +6,8 @@ const FLOOR := 8
 const DEFAULT_TARGET := 25
 const PHASE_MS := 3000
 const SAMPLE_INTERVAL_MS := 15
+const FADE_LEAD_MS := 80
+const CALLBACK_TIMEOUT_MS := 1500
 const REASON_PARAMETRIC_BANK := 5
 
 func _submit_poses(manager: KokoroAudioManager, group: PackedInt64Array, positions: PackedVector3Array, stats: Dictionary) -> bool:
@@ -19,6 +21,23 @@ func _submit_poses(manager: KokoroAudioManager, group: PackedInt64Array, positio
 func _failed(manager: KokoroAudioManager, stage: String, reason: String) -> bool:
 	print("[HRTF] failed stage=", stage, " reason=", reason, " stats=", manager.stats(), " probe=", manager.motion_sample())
 	return false
+
+# Dummy can batch callbacks across the phase boundary. Wait outside the
+# measured windows so the trace keeps every sample and its original length.
+func _wait_for_fade(tree: SceneTree, manager: KokoroAudioManager, fade_frame: int) -> bool:
+	var start := Time.get_ticks_msec()
+	var frames := 0
+	var peak := -1.0
+	while Time.get_ticks_msec() - start < CALLBACK_TIMEOUT_MS:
+		frames = int(manager.stats().sample_position) - fade_frame
+		peak = float(manager.bus_meter("Background").get("peak", -1.0))
+		if not is_finite(peak) or peak < 0.0:
+			return _failed(manager, "recover", "invalid background meter")
+		if frames > 0 and peak == 0.0:
+			print("[HRTF] fade frames=", frames, " extra_wait_ms=", Time.get_ticks_msec() - start)
+			return true
+		await tree.process_frame
+	return _failed(manager, "recover", "background fade timeout frames=%d peak=%s" % [frames, peak])
 
 func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	var target := DEFAULT_TARGET
@@ -100,7 +119,7 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		var ready := manager.stats()
 		if ready.real_voices == COUNT and ready.binaural_target_percent == target and manager.motion_sample().get("voice", 0) == handles[0]:
 			break
-		if elapsed >= minimum_ms + 1500:
+		if elapsed >= minimum_ms + CALLBACK_TIMEOUT_MS:
 			return _failed(manager, "setup", "audio callback warm-up timeout")
 	if still:
 		print("[HRTF] before movement=",manager.stats().binaural_voice_limit)
@@ -109,15 +128,18 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	print("[HRTF] driver=", AudioServer.get_driver_name(), " rate=", rate,
 		" bank=", "parametric" if fallback else "measured")
 	var previous_profile := -1
-	var fading := false
+	var fade_frame := -1
+	var settle_frames := ceili(rate * 0.1)
 	for phase in ["move", "recover", "resume"]:
 		var playing := FLOOR if phase == "recover" else COUNT
 		var group := emitters.slice(0, playing)
 		positions.resize(playing)
 		var max_pending := 0
 		if smooth and phase == "recover":
-			if not fading or manager.bus_meter("Background").get("peak", -1.0) != 0.0:
-				return _failed(manager, phase, "background fade incomplete")
+			if fade_frame < 0:
+				return _failed(manager, phase, "background fade not started")
+			if not await _wait_for_fade(tree, manager, fade_frame):
+				return false
 		for i in range(FLOOR, COUNT):
 			if phase == "recover":
 				manager.pause(handles[i])
@@ -152,13 +174,15 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 			next = now + SAMPLE_INTERVAL_MS
 			# Keep rendering and counting the full group through the fade.
 			# Leave room for the host to submit and observe the 5 ms fader.
-			if smooth and phase == "move" and not fading and now - start >= PHASE_MS - 80:
+			if smooth and phase == "move" and fade_frame < 0 and now - start >= PHASE_MS - FADE_LEAD_MS:
 				if manager.bus_meter("Background").get("peak", 0.0) <= 0.0:
 					return _failed(manager, phase, "background was silent before fade")
+				fade_frame = int(manager.stats().sample_position)
 				manager.set_bus_volume("Background", 0.0)
-				fading = true
 			var stats := manager.stats()
-			if stats.real_voices != COUNT or (now - start >= 100 and stats.paused_voices != COUNT - playing):
+			# Pause/resume commands only take effect as audio blocks render.
+			var settled: bool = stats.sample_position - initial >= settle_frames
+			if stats.real_voices != COUNT or (settled and stats.paused_voices != COUNT - playing):
 				return _failed(manager, phase, "unexpected voice counts " + str(stats))
 			if stats.binaural_target_percent != target or stats.dropped_commands != 0:
 				return _failed(manager, phase, "budget or command loss " + str(stats))
@@ -229,7 +253,7 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		return _failed(manager, "cleanup", "disable HRTF")
 	for id in emitters:
 		manager.destroy_emitter(id)
-	var deadline := Time.get_ticks_msec() + 1500
+	var deadline := Time.get_ticks_msec() + CALLBACK_TIMEOUT_MS
 	while Time.get_ticks_msec() < deadline:
 		await tree.process_frame
 		var stopped := manager.stats()

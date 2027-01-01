@@ -79,10 +79,15 @@ jobs:
           if grep -E '^(SCRIPT ERROR|ERROR):|already bound|ObjectDB.*leaked|\[panic ' smoke.log; then exit 1; fi
           ./"$godot" --headless --path demo --quit-after 2800 -- --hrtf-pressure --hrtf-trace 2>&1 | tee pressure.log
           grep -Fq 'bank=measured' pressure.log
+          # One game frame can span the entire 80 ms fade lead.
+          ./"$godot" --headless --audio-driver Dummy --path demo --max-fps 10 --quit-after 300 -- \
+            --hrtf-pressure --hrtf-four-listeners --hrtf-smooth-pause --hrtf-trace 2>&1 | tee smooth.log
+          grep -Fxq '[HRTF] listeners=4' smooth.log
+          grep -Eq '^\[HRTF\] fade frames=[1-9][0-9]* extra_wait_ms=[0-9]+$' smooth.log
           printf '\n[audio]\ndriver/mix_rate=96000\n' >> demo/project.godot
           ./"$godot" --headless --path demo --quit-after 2800 -- --hrtf-pressure --hrtf-trace 2>&1 | tee pressure96.log
           grep -Fq 'rate=96000 bank=parametric' pressure96.log
-          python3 tools/summarize_hrtf_trace.py pressure.log pressure96.log
+          python3 tools/summarize_hrtf_trace.py pressure.log smooth.log pressure96.log
       - name: Build universal macOS plugin
         if: github.ref == 'refs/heads/main' && runner.os == 'macOS'
         shell: bash
