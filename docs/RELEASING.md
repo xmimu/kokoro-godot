@@ -2,6 +2,8 @@
 
 ## 版本兼容
 
+下表中带有功能名的 0.5.x 和 0.6.x 编号是开发里程碑。正式版本见表末的发布链接。
+
 | 本仓库版本 | 核心 `kokoro` 版本 | Godot |
 | --- | --- | --- |
 | 拆分时的 0.3 基线 | `v0.3.0`（`kokoro` 门面 crate，`default-features = false`） | 4.5+（`godot` crate `api-4-5`，4.7.2 实测） |
@@ -20,8 +22,9 @@
 | 0.5 混音与 DSP 收尾 | 核心 commit `cdbe88b3cf138572346c921ed86ad5ce916feb2c` | Godot 4.7.2 macOS arm64，沿用 F8 对比[真峰值限幅与旁路](#真峰值限幅与重采样复测) |
 | 0.6 四监听者与 HRTF | 核心 commit `a7d6da9572f748592da0c2186f58d379d41bfbf1` | [四监听者与批量暂停复测](#四监听者与批量暂停复测) |
 | 0.6.0 | 核心 commit `ebab824c65fe991cd07d677ee4890a15178d2026` | [v0.6.0](https://github.com/xmimu/kokoro-godot/releases/tag/v0.6.0) 包含 0.5 混音和 0.6 空间音频。耳机盲听和低性能设备长测仍待完成。 |
+| 0.6.1 | 核心 commit `a00072c5b940a5b6c6e934a4c9fcc4a003049048` | [v0.6.1](https://github.com/xmimu/kokoro-godot/releases/tag/v0.6.1) 修复解码、流式欠载、声部准入和滤波。适配器使用原生单槽播放器，并验证启动失败回滚和运行时内存预算。 |
 
-- 适配器与核心版本均为 `0.6.0`。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
+- 适配器与核心版本均为 `0.6.1`。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
 - `7e55d82` 集成时的 Windows Release DLL SHA-256 为 `960abe2535630f5a8d8ff9ad25725755ceeead057e7bc36c45b9209e84665a41`。当时已对本地 ZIP 解包复测。
 - `cefaeec` 本地联调的 Windows Release DLL SHA-256 为 `b2f92563a6914c647a3c23e6f12fb89861e92af777b5514f8cdb116cddd88aaa`。
 - `5ea9c45` 本地联调的 Windows Release DLL SHA-256 为 `fc6382bfd1e76209e7ea5045128b07c9afec1abc931695f59dda05dfda99d17f`。构建、插件和 Demo 三处一致。Debug / Release 各 3 项单测通过，严格 Clippy、rustdoc、fmt 和 Rust 1.94.1 检查通过。四次冒烟均为 44100 Hz，丢命令、丢通知和流欠载为 0。本轮未生成发布包，未跑远程 CI、macOS CoreAudio、设备长测或实测 HRIR 听评。Windows 首次导入需注意[扩展清单](GODOT.md#方式-a使用-demo-工程)。
@@ -94,8 +97,11 @@ godot --display-driver headless --audio-driver CoreAudio --path demo -- --smoke-
 
 ```text
 addons/kokoro/
+├── DEPENDENCIES.txt
+├── LICENSE.txt
 ├── THIRD_PARTY_NOTICES.txt
 ├── kokoro.gdextension
+├── kokoro.gdextension.uid
 ├── audio_manager.gd
 ├── audio_manager.gd.uid
 └── bin/
@@ -106,7 +112,8 @@ addons/kokoro/
 
 - 动态库由目标平台分别构建。macOS 分发建议合并为 universal 二进制并按需签名和公证。
 - 默认动态库包含 [Viking v2 T](GODOT.md#内置-viking-v2-t)。构建脚本在同步前检查数据集 DOI 和许可链接。保留 `THIRD_PARTY_NOTICES.txt`，将其内容加入产品第三方声明，或通过 `AudioManager.builtin_hrtf_notice()` 展示相同内容。导出 Demo 后运行 `-- --scene-test` 检查八个场景能否切换，再运行 `-- --smoke-test` 核对 PCK 中的文件。按 `C` 可查看全文。
-- 打 tag（如 `v0.6.0`）时附上 checksums，并在干净临时工程里用发布包执行一次 `--import` 与 `--smoke-test`。
+- 用发布提交中的 `demo/`、同一份插件和 `demo/LICENSE.txt` 生成独立的 Demo ZIP。预置 `demo/.godot/extension_list.cfg`，内容为 `res://addons/kokoro/kokoro.gdextension`。
+- 发布时附上覆盖两个 ZIP 的 `SHA256SUMS`。在干净目录解压，分别验证插件和 Demo 的首次导入与冒烟测试。
 - 面向 Godot Asset Library 发布时，将 `addons/kokoro/` 作为 zip 的根目录结构打包。
 
 ## 混音自动化与空间档位复测
@@ -128,7 +135,7 @@ Apple M5 Pro，macOS arm64，Godot 4.7.2，Rust 1.98.0，核心 `31b88ed`。本�
 
 四组均通过，位置随发声点更新。25% 是主动施压目标，CoreAudio 运动阶段降到下限后仍会超出。双耳之外的声音仍需混音。这里的采样场景与上一版按单声部位置提交的场景不同，不能用两张表推算纯卷积开销变化。
 
-关闭回归让 64 路声音同时进入渲染再关闭，循环 80 次。修复前 Dummy 96 kHz 的一次复测在 `player.stop()` 观察到 40 条并发借用 panic。修复只在控制侧停止播放器时与驱动同步，先解锁再移除流和释放资源。复测见[关闭检查脚本](../tools/check_shutdown.sh)。
+关闭回归让 64 路声音同时进入渲染再关闭，循环 80 次。修复前 Dummy 96 kHz 的一次复测在 `player.stop()` 观察到 40 条并发借用 panic。当前版本将位置查询和停止操作交给 Godot 原生播放对象，检查脚本也会并发读取进度。复测见[关闭检查脚本](../tools/check_shutdown.sh)。
 
 锁定提交重建后，Dummy 44.1 kHz 和 96 kHz 的 80 轮关闭检查均通过，日志无 panic、借用冲突或对象泄漏。解压插件到新 Demo 后，两种采样率的冒烟均通过。96 kHz 的参数化回退不增加实测库内存。
 

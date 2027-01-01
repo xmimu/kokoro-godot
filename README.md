@@ -12,7 +12,9 @@
 
 ## 安装插件
 
-从 [v0.6.0 发布页](https://github.com/xmimu/kokoro-godot/releases/tag/v0.6.0) 下载 `kokoro-godot-0.6.0.zip`，将其中的 `addons/kokoro/` 解压到 Godot 4.5+ 项目根目录。按[接入指南](docs/GODOT.md#3-设置-autoload)添加 `AudioManager`。插件包包含 Windows 和 Linux x86_64 动态库，以及 macOS 通用动态库。Demo 音频和场景随源码提供。
+从 [v0.6.1 发布页](https://github.com/xmimu/kokoro-godot/releases/tag/v0.6.1) 下载 `kokoro-godot-0.6.1.zip`，将其中的 `addons/kokoro/` 解压到 Godot 4.5+ 项目根目录。按[接入指南](docs/GODOT.md#3-设置-autoload)添加 `AudioManager`。插件包包含 Windows 和 Linux x86_64 动态库，以及 macOS 通用动态库。
+
+要直接试玩，请从同一发布页下载 `kokoro-godot-demo-0.6.1.zip`，解压后用 Godot 打开 `demo/project.godot`。用 F1–F8 切换场景，Esc 返回菜单。两份 ZIP 都可以用 `SHA256SUMS` 校验。
 
 ## 从源码构建
 
@@ -24,7 +26,7 @@
 
 然后用 Godot 4.5+ 打开 `demo/project.godot`。
 
-适配器 0.6.0 使用 Kokoro 0.6.0，具体提交见 [Cargo.toml](Cargo.toml)。详见[变更记录](CHANGELOG.md)。本地联调见 [迁移说明](docs/MIGRATION.md#依赖变化)。
+适配器 0.6.1 使用 Kokoro 0.6.1，具体提交见 [Cargo.toml](Cargo.toml)。详见[变更记录](CHANGELOG.md)。本地联调见 [迁移说明](docs/MIGRATION.md#依赖变化)。
 
 ## 测试场景
 

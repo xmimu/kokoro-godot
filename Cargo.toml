@@ -1,6 +1,6 @@
 [package]
 name = "kokoro-godot"
-version = "0.6.0"
+version = "0.6.1"
 edition = "2024"
 rust-version = "1.94"
 license = "MIT"
@@ -14,8 +14,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 godot = { version = "0.5", features = ["api-4-5"] }
-kokoro = { git = "https://github.com/xmimu/kokoro.git", rev = "ebab824c65fe991cd07d677ee4890a15178d2026", default-features = false }
-kokoro-hrtf = { git = "https://github.com/xmimu/kokoro.git", rev = "ebab824c65fe991cd07d677ee4890a15178d2026" }
+kokoro = { git = "https://github.com/xmimu/kokoro.git", rev = "a00072c5b940a5b6c6e934a4c9fcc4a003049048", default-features = false }
+kokoro-hrtf = { git = "https://github.com/xmimu/kokoro.git", rev = "a00072c5b940a5b6c6e934a4c9fcc4a003049048" }
 
 [features]
 default = ["builtin-hrtf"]

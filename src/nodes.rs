@@ -5,7 +5,7 @@ use crate::audio_manager::KokoroAudioManager;
 
 /// Node3D that plays spatial events from its global position.
 ///
-/// On `_ready()` it allocates a Kokoro emitter id and starts tracking its
+/// On each `_enter_tree()` it allocates a Kokoro emitter id and starts tracking its
 /// position. Use `play_event("SFX.Footstep")` from GDScript.
 #[derive(GodotClass)]
 #[class(base=Node3D, init)]
@@ -19,8 +19,7 @@ pub struct KokoroAudioEmitter3D {
 
 #[godot_api]
 impl INode3D for KokoroAudioEmitter3D {
-    fn ready(&mut self) {
-        self.ensure_emitter();
+    fn enter_tree(&mut self) {
         self.sync_position();
     }
 
@@ -43,13 +42,10 @@ impl KokoroAudioEmitter3D {
     /// Plays an event attached to this emitter.
     #[func]
     fn play_event(&mut self, name: GString, #[opt(default = -1)] profile: i64) -> i64 {
-        if self.emitter_id <= 0 {
-            self.ensure_emitter();
-        }
+        self.sync_position();
         if self.emitter_id <= 0 {
             return 0;
         }
-        self.sync_position();
         let Some(manager) = self.manager() else {
             return 0;
         };
@@ -71,29 +67,19 @@ impl KokoroAudioEmitter3D {
             .try_get_node_as::<KokoroAudioManager>("/root/AudioManager")
     }
 
-    fn ensure_emitter(&mut self) {
-        if self.emitter_id > 0 {
-            return;
-        }
-        if let Some(manager) = self.manager() {
-            let id = manager.bind().create_emitter();
-            if id > 0 {
-                self.emitter_id = id;
-            }
-        }
-    }
-
-    fn sync_position(&self) {
-        if self.emitter_id <= 0 {
-            return;
-        }
+    fn sync_position(&mut self) {
         let Some(manager) = self.manager() else {
             return;
         };
+        let manager = manager.bind();
+        if self.emitter_id == 0 {
+            self.emitter_id = manager.try_create_emitter().unwrap_or(0);
+            if self.emitter_id == 0 {
+                return;
+            }
+        }
         let position = self.base().get_global_position();
-        manager
-            .bind()
-            .set_emitter_motion(self.emitter_id, position, self.velocity);
+        manager.set_emitter_motion(self.emitter_id, position, self.velocity);
     }
 }
 

@@ -1,5 +1,7 @@
 use godot::classes::{
-    AudioServer, AudioStream, AudioStreamPlayer, FileAccess, Node, ProjectSettings,
+    AudioServer, AudioStream, AudioStreamPlaybackPolyphonic, AudioStreamPlayer,
+    AudioStreamPolyphonic, FileAccess, Node, ProjectSettings, audio_server::PlaybackType,
+    node::InternalMode,
 };
 use godot::prelude::*;
 use kokoro::dsp::{AudioEffect, Biquad, Chorus, Compressor, Delay, Gain, Limiter, Reverb};
@@ -352,12 +354,16 @@ impl KokoroAudioManager {
         let mut config = EngineConfig::new(audio);
         config.max_voices = 128;
         config.max_buses = 64;
+        if self.max_effect_memory_bytes != 0 {
+            let Ok(bytes) = usize::try_from(self.max_effect_memory_bytes) else {
+                godot_error!("Kokoro: invalid effect memory budget");
+                return false;
+            };
+            config.max_effect_memory_bytes = bytes;
+        }
 
         let voice_management = if self.voice_management_enabled {
             let real = config.max_voices;
-            if self.max_effect_memory_bytes > 0 {
-                config.max_effect_memory_bytes = self.max_effect_memory_bytes as usize;
-            }
             match self.build_voice_management(real) {
                 Some(management) => Some(management),
                 None => return false,
@@ -377,30 +383,49 @@ impl KokoroAudioManager {
             }
         };
 
+        // Complete the bank transaction before exposing a playback to AudioServer.
+        self.control = Some(control);
+        if !self.register_all_events() {
+            self.control = None;
+            return false;
+        }
+
         let mut stream = MiddlewareAudioStream::new_gd();
         stream.bind_mut().install(renderer);
 
+        // The native single-slot playback answers player queries on the main
+        // thread. Only the audio thread calls the nested Rust playback while
+        // mixing. A get_playback_position() on the Rust object itself would
+        // conflict with godot-rust's exclusive _mix borrow before entering Rust.
+        let mut output = AudioStreamPolyphonic::new_gd();
+        output.set_polyphony(1);
         let mut player = AudioStreamPlayer::new_alloc();
-        let audio_stream: Gd<AudioStream> = stream.clone().upcast();
-        player.set_stream(&audio_stream);
-        let player_node: Gd<Node> = player.clone().upcast();
-        self.base_mut().add_child(&player_node);
+        player.set_playback_type(PlaybackType::STREAM);
+        player.set_stream(&output);
+        self.base_mut()
+            .add_child_ex(&player)
+            .internal(InternalMode::BACK)
+            .done();
         player.play();
 
-        self.control = Some(control);
+        let started = player
+            .get_stream_playback()
+            .and_then(|playback| playback.try_cast::<AudioStreamPlaybackPolyphonic>().ok())
+            .is_some_and(|mut playback| {
+                playback
+                    .play_stream_ex(&stream)
+                    .playback_type(PlaybackType::STREAM)
+                    .done()
+                    != i64::from(AudioStreamPlaybackPolyphonic::INVALID_ID)
+            });
         self.player = Some(player);
         self.stream = Some(stream);
-
-        godot_print!(
-            "Kokoro: engine started at {} Hz, {} ch",
-            self.control
-                .as_ref()
-                .map(|c| c.audio_config().sample_rate)
-                .unwrap_or(48_000),
-            2
-        );
-
-        self.register_all_events();
+        if !started {
+            godot_error!("Kokoro: failed to start output stream");
+            self.release_runtime();
+            return false;
+        }
+        godot_print!("Kokoro: engine started at {sample_rate} Hz, 2 ch");
         true
     }
 
@@ -737,12 +762,15 @@ impl KokoroAudioManager {
     #[func]
     fn voice_management_config(&self) -> VarDictionary {
         let mut dict = VarDictionary::new();
-        let Some(config) = self
-            .control
-            .as_ref()
-            .and_then(|control| control.voice_management_config())
-        else {
-            dict.set("enabled", false);
+        dict.set("enabled", false);
+        let Some(control) = &self.control else {
+            return dict;
+        };
+        dict.set(
+            "resident_effect_bytes_max",
+            control.config().max_effect_memory_bytes as i64,
+        );
+        let Some(config) = control.voice_management_config() else {
             return dict;
         };
         dict.set("enabled", true);
@@ -759,10 +787,6 @@ impl KokoroAudioManager {
             config.radius_bucket_capacity as i64,
         );
         dict.set("max_radius_checks", config.max_radius_checks as i64);
-        dict.set(
-            "resident_effect_bytes_max",
-            self.max_effect_memory_bytes.max(16 * 1024 * 1024),
-        );
         dict
     }
 
@@ -907,17 +931,19 @@ impl KokoroAudioManager {
 
     /// Allocates a new spatial emitter id.
     #[func]
-    pub(crate) fn create_emitter(&self) -> i64 {
+    fn create_emitter(&self) -> i64 {
+        self.try_create_emitter().unwrap_or_else(|err| {
+            godot_error!("Kokoro: create_emitter failed: {err}");
+            0
+        })
+    }
+
+    /// Automatic nodes can retry a busy emitter pool without logging every frame.
+    pub(crate) fn try_create_emitter(&self) -> Result<i64, EngineError> {
         let Some(control) = &self.control else {
-            return 0;
+            return Ok(0);
         };
-        match control.create_emitter() {
-            Ok(id) => id.0 as i64,
-            Err(err) => {
-                godot_error!("Kokoro: create_emitter failed: {err}");
-                0
-            }
-        }
+        control.create_emitter().map(|id| i64::from(id.0))
     }
 
     /// Releases an emitter owned by a scene node.
@@ -1851,21 +1877,8 @@ impl KokoroAudioManager {
 
     fn release_runtime(&mut self) {
         if let Some(player) = &mut self.player {
-            // Godot calls Playback::is_playing during stop. Let the driver's
-            // mutable _mix borrow finish first, then release the lock before
-            // set_stream emits notifications or dropping engine resources.
-            struct DriverLock(Gd<AudioServer>);
-            impl Drop for DriverLock {
-                fn drop(&mut self) {
-                    self.0.unlock();
-                }
-            }
-            {
-                let mut server = AudioServer::singleton();
-                server.lock();
-                let _guard = DriverLock(server);
-                player.stop();
-            }
+            // AudioServer queries the native outer playback during stop.
+            player.stop();
             player.set_stream(Gd::<AudioStream>::null_arg());
             player.queue_free();
         }

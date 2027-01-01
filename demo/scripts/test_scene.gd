@@ -6,7 +6,7 @@ var hud := preload("res://scripts/demo_hud.gd").new()
 var refresh_time := 0.0
 
 func _enter_tree() -> void:
-	# Native emitters register in their _ready(), before the parent's _ready().
+	# Start before any child emitters enter the tree.
 	if not AudioManager.start():
 		push_error("Kokoro audio session failed to start")
 		process_mode = PROCESS_MODE_DISABLED

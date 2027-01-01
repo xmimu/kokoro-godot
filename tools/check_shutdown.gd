@@ -32,13 +32,25 @@ func _exercise() -> void:
 		while ready and manager.stats().real_voices != VOICES:
 			await process_frame
 			ready = Time.get_ticks_msec() < deadline
-		# Stop with active voices. AudioStreamPlayer queries playback state
-		# while the driver could still be rendering its next block.
+		# Deliberately inspect the internal player while the driver mixes.
+		# A godot-rust borrow failure can leave the exit code at zero.
+		if ready and i == 0:
+			var player := manager.get_child(0, true) as AudioStreamPlayer
+			var initial := manager.audio_time_seconds()
+			var previous := initial
+			ready = manager.get_child_count() == 0 and player != null
+			for frame in 240:
+				await process_frame
+				var clock := manager.audio_time_seconds()
+				ready = ready and is_finite(player.get_playback_position()) and clock >= previous
+				previous = clock
+			ready = ready and previous > initial
+		# Stop with active voices during playback.
 		manager.shutdown()
 		manager.queue_free()
 		await process_frame
 		if not ready:
-			push_error("Shutdown probe failed to start voices on iteration %d" % i)
+			push_error("Playback or shutdown probe failed on iteration %d" % i)
 			quit(1)
 			return
 	# Allow the last playback to retire from the AudioServer.

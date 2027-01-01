@@ -57,11 +57,11 @@ def summarize(path):
         above = sum(r[2] > target for r in rows)
         if above != int(expected["above_target"]) or p95(rows) != float(expected["sampled_render_p95_pct"]):
             raise ValueError(f"{name}: samples disagree with summary")
-        profiles = [None] * 4
+        profiles = [None] * 5
         retries = None
         if listeners is not None:
-            profiles = [int(expected[k]) for k in ("low", "medium", "high", "changes")]
-            if min(profiles) < 0 or sum(profiles[:3]) != len(rows) or profiles[3] > len(rows):
+            profiles = [int(expected[k]) for k in ("parametric", "low", "medium", "high", "changes")]
+            if min(profiles) < 0 or sum(profiles[:-1]) != len(rows) or profiles[-1] > len(rows):
                 raise ValueError(f"{name}: inconsistent HRTF profile counts")
             if "retries" in expected:
                 retries = int(expected["retries"])
@@ -79,7 +79,7 @@ def summarize(path):
                        max(r[2] for r in selected),
                        sum(a[1] != b[1] for a, b in zip(selected, selected[1:])),
                        round(sum(min(r[1], int(expected["playing"])) for r in selected) / len(selected), 1),
-                       listeners, *(profiles if window == "all" else [None] * 4),
+                       listeners, *(profiles if window == "all" else [None] * len(profiles)),
                        retries if window == "all" else None]
 
 
@@ -96,7 +96,7 @@ def main():
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(["log", "target_pct", "phase", "window", "samples", "above_target",
                      "p95_pct", "min_limit", "max_limit", "peak_pct", "limit_changes", "mean_eligible_slots",
-                     "listeners", "low", "medium", "high", "profile_changes", "probe_retries"])
+                     "listeners", "parametric", "low", "medium", "high", "profile_changes", "probe_retries"])
     writer.writerows(results)
 
 

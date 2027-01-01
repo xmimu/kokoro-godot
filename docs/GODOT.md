@@ -57,7 +57,7 @@ Windows PowerShell 使用 `./tools/build.ps1`（默认 Debug，指定 `-Release`
 | Linux | `libkokoro_godot.so` |
 | Windows | `kokoro_godot.dll` |
 
-**首次无界面导入**：Godot 4.8 在 Windows 上首次扫描 Demo 时才发现 GDExtension，立即退出的 `--import` 可能返回 1。上述脚本在 `demo/.godot/extension_list.cfg` 缺失、为空或不包含 `res://addons/kokoro/kokoro.gdextension` 时写入该路径，让扩展随引擎启动加载。清理 `.godot/` 后请重新运行构建脚本，再执行导入。该清单由 Godot 管理，无需提交到版本库。
+**首次无界面导入**：Godot 4.8 在 Windows 上首次扫描 Demo 时才发现 GDExtension，立即退出的 `--import` 可能返回 1。上述脚本在 `demo/.godot/extension_list.cfg` 缺失、为空或不包含 `res://addons/kokoro/kokoro.gdextension` 时追加该路径，保留清单中的其他插件。重复构建不会再次添加同一行。清理 `.godot/` 后请重新运行构建脚本，再执行导入。该清单由 Godot 管理，无需提交到版本库。
 
 本轮额外测试中，未预写清单的干净副本首次 `--import` 返回 `0xC0000005`，自动生成清单后再次导入成功。另一份全新副本按脚本预写清单后首次导入即成功。未确定该异常的底层原因。
 
@@ -110,12 +110,12 @@ AudioManager="*res://addons/kokoro/audio_manager.gd"
 
 Autoload 名称必须是 `AudioManager`（`KokoroAudioEmitter3D` / `KokoroAudioListener3D` 通过 `/root/AudioManager` 查找管理器）。
 
-`KokoroAudioManager._ready()` 会：
+`KokoroAudioManager._ready()` 自动调用 `start()`。
 
-1. 读取 `AudioServer.get_mix_rate()` 作为引擎采样率（非法值回退 48000 Hz），固定 2 声道 / 512 帧 Block；
-2. 创建 Kokoro Engine（默认 128 Voice、64 Bus、256 Emitter、1024 命令队列）；
-3. 创建 `MiddlewareAudioStream` + 一个内部 `AudioStreamPlayer` 子节点并开始播放；
-4. 加载导出的 `events` / `banks`（见第 5 节）。
+1. 读取 `AudioServer.get_mix_rate()`，无效时回退到 48 kHz。输出为立体声，内部块最多 512 帧。
+2. 创建 Kokoro 引擎，默认提供 128 个真实声部、64 条总线、256 个发声器和 1,024 个命令槽。
+3. 一次性注册导出的 `events` 和 `banks`。资源缺失或校验失败时，`start()` 返回 `false`，`stats()` 返回空字典。修正资源后可以直接重试。
+4. 创建内部播放器并接入全局输出流。
 
 需要在同一进程中隔离测试时，可在旧场景的发声节点全部退出后调用 `AudioManager.shutdown()`。在下一批发声节点进入树之前调用 `AudioManager.start() -> bool`。管理器必须已在树中，运行中重复调用会保持当前状态。新引擎只重新加载导出的资源，运行时注册的事件、效果、对象和调度需要重新建立。请丢弃旧句柄，新引擎可能复用相同的数值。普通游戏若需跨场景续播，保持 Autoload 运行即可。
 
@@ -234,7 +234,9 @@ for row in issues:
 
 #### Voice 管理（0.4 opt-in）
 
-Manager 导出属性 `voice_management_enabled`（默认 `false`）、`max_logical_voices`、`virtualize_below_db`、`realize_above_db`、`virtualize_fade_ms`、`realize_fade_ms`、`evaluation_interval_ms`、`max_effect_memory_bytes`（声明 per-Voice 效果常驻预算，默认 16 MiB 当为 0 时），以及用于组预算的并行数组 `voice_group_ids`、`voice_group_max_real`、`voice_group_reserved_real`、`voice_group_radii`、`voice_group_max_within_radius`。启用后创建引擎使用 `create_engine_with_voice_management`；`AudioEvent.voice_group` 把事件加入对应组，半径规则按同组声源世界坐标计算并在每条声源的半径边界内限制真实槽数量。
+`max_effect_memory_bytes` 控制声部效果与双耳处理的常驻内存上限，无论是否启用声部管理都生效。0 使用默认的 16 MiB，负值会让启动失败。运行时通过 `voice_management_config().resident_effect_bytes_max` 查询本次启动实际应用的字节数。修改属性需在 `shutdown()` 后重新 `start()` 才会生效。
+
+Manager 导出属性 `voice_management_enabled`（默认 `false`）、`max_logical_voices`、`virtualize_below_db`、`realize_above_db`、`virtualize_fade_ms`、`realize_fade_ms`、`evaluation_interval_ms`，以及用于组预算的并行数组 `voice_group_ids`、`voice_group_max_real`、`voice_group_reserved_real`、`voice_group_radii`、`voice_group_max_within_radius`。启用后创建引擎使用 `create_engine_with_voice_management`；`AudioEvent.voice_group` 把事件加入对应组，半径规则按同组声源世界坐标计算并在每条声源的半径边界内限制真实槽数量。
 
 ```gdscript
 manager.voice_management_enabled = true
@@ -361,8 +363,8 @@ AudioManager.shutdown()                  # 停止全局流并释放引擎（退�
 
 ### `KokoroAudioEmitter3D`（Node3D）
 
-- `_ready()` 自动向 `AudioManager` 申请 Emitter ID。
-- `_process` 每帧调用 `set_emitter_position(id, global_position)`。
+- 每次 `_enter_tree()` 都向 `AudioManager` 申请发声器 ID 并同步当前位置。节点出树时释放 ID。对象池复用后请重新读取 `get_emitter_id()`。
+- `_process` 每帧同步位置和 `velocity`，尚未取得 ID 时会重试。
 - `play_event(name: String) -> int`：在该 Emitter 位置播放事件。
 - `get_emitter_id() -> int`。
 
@@ -462,11 +464,11 @@ Kokoro: engine started at 44100 Hz, 2 ch
 
 ### 并发关闭回归
 
-插件构建并导入 Demo 后，在仓库根目录执行 `bash tools/check_shutdown.sh`。可用 `GODOT=/path/to/Godot` 指定程序。[独立脚本](../tools/check_shutdown.gd)只接受 Dummy 驱动，不进入发布 PCK。每次创建新的管理器，确认 64 个定位声部已在混音，再调用 `shutdown()`，共 80 次。
+插件构建并导入 Demo 后，在仓库根目录执行 `bash tools/check_shutdown.sh`。可用 `GODOT=/path/to/Godot` 指定程序。[独立脚本](../tools/check_shutdown.gd)只接受 Dummy 驱动，不进入发布 PCK。每次创建新的管理器，确认 64 个定位声部已在混音，再调用 `shutdown()`，共 80 次。第一轮还连续 240 帧读取内部播放器进度，并检查引擎时钟单调推进。
 
 成功需要进程正常退出、日志含 `[SHUTDOWN] PASS iterations=80 voices=64`，并且没有 panic、借用冲突、脚本错误或对象泄漏。[检查脚本](../tools/check_shutdown.sh)会打印日志路径。Godot 可能捕获 Rust panic 后继续执行，因此只看退出码或 PASS 会漏报。
 
-Godot [停止播放时](https://github.com/godotengine/godot/blob/4.5/servers/audio_server.cpp#L1184-L1214)会查询播放状态。为避免在音频线程独占播放对象时并发读取，管理器仅在控制线程调用 `player.stop()` 时持有 [AudioServer 驱动锁](https://docs.godotengine.org/en/4.5/classes/class_audioserver.html#class-audioserver-method-lock)。清除流、触发属性通知和释放资源前就会解锁。`_mix` 没有新增锁或分配。
+运行 `godot --headless --audio-driver Dummy --path demo --script "$PWD/tools/check_runtime.gd"` 检查资源注册失败后的重试、两种声部模式的内存上限、发声器重复进出树和门户数值类型。此脚本会故意提交一次缺失的 `MissingProbe` 资源和两次超预算的双耳申请。日志应出现对应的三条错误并以 `[RUNTIME] PASS` 结束。
 
 ### 手动验收步骤
 
@@ -507,18 +509,21 @@ godot --headless --path demo --export-release "macOS" /tmp/kokoro_export/KokoroD
 
 ## 7. 架构说明（Godot 视角）
 
-### 全局单 Playback
+### 全局播放流
 
 ```text
 AudioManager (Rust Node, autoload)
-   └─ AudioStreamPlayer (Rust 创建的临时子节点)
-        └─ MiddlewareAudioPlayback (AudioStreamPlayback)
-             │ _mix(buffer, rate_scale, frames)
-             ▼
-        EngineerRenderer.render_interleaved(...)
+   └─ AudioStreamPlayer (内部子节点)
+        └─ AudioStreamPlaybackPolyphonic (Godot 原生，1 个槽)
+             └─ MiddlewareAudioPlayback (Kokoro 混音)
+                  │ _mix(buffer, rate_scale, frames)
+                  ▼
+             EngineRenderer.render_interleaved(...)
 ```
 
-- 所有 Voice 在 Rust 混音成一个立体声流，不创建多个 `AudioStreamPlayback`。
+- Godot 原生播放对象负责主线程的位置查询和停止操作。这样读取播放状态时就不会与 Rust 的 `_mix` 独占借用冲突。控制端无需显式锁住音频驱动。
+- 游戏逻辑使用 `AudioManager.audio_time_seconds()` 或 `stats().sample_position` 读取全局时钟。播放器是内部节点，普通 `get_children()` 不会返回它。
+- 所有声部共用一个 Rust 混音实例。Godot 可以把一次驱动回调拆成更小的片段，不能从回调次数推算时间。
 - `MiddlewareAudioPlayback` 在 Drop 时把 `EngineRenderer` 归还给 `MiddlewareAudioStream` 的槽位，支持重新实例化。
 - Autoload 实例（`KokoroAudioManager`）持有 `EngineControl`（`Clone + Send + Sync`），通过无锁命令队列控制音频线程。
 - `_mix` 中不做任何分配/加锁/日志；`scratch` 在 Playback 创建时按 `max_block_size * channels` 预分配。
@@ -548,11 +553,11 @@ AudioManager (Rust Node, autoload)
 | 多个 Listener 行为异常 | 0.1 仅支持单 Listener；只激活一个 `KokoroAudioListener3D` |
 | 退出时警告 `1 ObjectDB instance was leaked` 且提到 Playback | Godot 4.7 在全局 Playback 仍活跃时立即退出会出现释放竞态；退出前调用 `AudioManager.shutdown()` 并等待一帧/0.1s（Demo 冒烟测试已这样做） |
 | 注册类报错 `AudioListener3D` 已存在 | Godot 4.5+ 内置了 `AudioListener3D`；请使用 `KokoroAudioListener3D` / `KokoroAudioEmitter3D`，不要与内置类混用 |
-| `get_playback_position` 不反映事件进度 | 它返回全局流已渲染时长（秒），用于调试/同步参考，不是单个事件位置 |
+| `get_playback_position` 不反映事件进度 | Godot 原生单槽播放器的查询可能始终返回 0。同步全局时间请调用 `AudioManager.audio_time_seconds()` |
 
 ### 当前 Godot 适配层限制
 
-- 单个全局音频流与单一 Playback（不支持每个 Voice 独立 AudioStreamPlayer）。
+- 所有声部共用一个内部 `AudioStreamPlayer`。
 - 仅立体声输出（`AudioServer` 混音率自动匹配；双声道）。
 - 无 Editor 插件/自定义 Inspector/Preview。
 - 无 AudioBank 二进制编译；资源以 `.tres` 或 GDScript 配置。
@@ -788,11 +793,13 @@ print(s.binaural_voice_limit, s.binaural_target_percent, s.binaural_render_perce
 
 运行以下命令可在 Demo 中检查 128 路运动、暂停至 8 路、再恢复 128 路，每段 3 秒。压力探针默认设 25% 目标，用 `--hrtf-target=60` 复测自适应接口的默认预算。目标范围 10–90。探针只调整 Demo 进程内 Godot 总线的音量。检查活动与暂停声部、丢命令、丢通知、每段主总线信号和关闭回收。位置按模拟帧整批提交，`max_pending` 表示主线程抽样时观察到的最大待处理命令数。`sampled_render_p95_pct` 是主线程抽样的窗口负载 p95。不同机器的上限轨迹可能不同，测试不要求特定降档次数。
 
+44.1 和 48 kHz 使用内置实测库，压力测试要求第一条声部始终选择 HRTF 低、中或高档。其他采样率检查参数模型及其回退原因（`selected=2`、`reason=5`），采样次数单列在 `parametric`。日志的 `bank=measured` 和 `bank=parametric` 区分这两种路径。
+
 加 `--hrtf-four-listeners` 使用前、右、后、左四个等权视角，相机沿各自朝向偏移 0.25 米。共用一份立体声输出。结束前恢复单监听者、解除探针并检查回收。省略时仍为单监听者。切换阶段后立即提交位置，从第一帧开始抽样。暂停命令异步生效，前 100 ms 保留全部过渡样本，之后校验暂停声部数。
 
 默认批量暂停立即冻结游标。可追加 `--hrtf-smooth-pause`，让待暂停的 120 路经过独立 Background 总线。运动末尾预留 80 ms 供主线程提交、混音器完成 5 ms 淡出并回报零峰值，期间继续抽样。恢复声部后将这条专用总线淡入到初始电平 1，并确认重新发声。该组静音策略设为 Continue，避免自动虚拟化减少测试中的物理槽位。其余 8 路、共享音量和系统音量均不随该总线变化。
 
-加 `--hrtf-trace` 时，主线程在每个阶段结束后输出 `[HRTF] trace,阶段,经过毫秒,双耳上限,负载百分比`。默认关闭。下列命令在 macOS 上记录单轮，再按全阶段、前 500 ms 和首秒分别与剩余时段对照。其他平台请替换音频驱动。每个日志只含一轮。汇总工具用全阶段数据核对采样次数、超标次数、p95 和第一路探针各档抽样次数。CSV 的 low、medium、high 和 profile_changes 只在整段统计，包含跨阶段切档。音频线程发布探针时，主线程可能暂时读到空值。遇到空值在同一帧最多重读两次，按阶段记录为日志 retries 和 CSV probe_retries。仍为空、声部不符或档位不符均会报错，不剔除样本。失败日志附阶段、原因、引擎统计和探针。实测见[四监听者与批量暂停复测](RELEASING.md#四监听者与批量暂停复测)。
+加 `--hrtf-trace` 时，主线程在每个阶段结束后输出 `[HRTF] trace,阶段,经过毫秒,双耳上限,负载百分比`。默认关闭。下列命令在 macOS 上记录单轮，再按全阶段、前 500 ms 和首秒分别与剩余时段对照。其他平台请替换音频驱动。每个日志只含一轮。汇总工具用全阶段数据核对采样次数、超标次数、p95 和第一路探针各档抽样次数。CSV 的 parametric、low、medium、high 和 profile_changes 只在整段统计，包含跨阶段切档。音频线程发布探针时，主线程可能暂时读到空值。遇到空值在同一帧最多重读两次，按阶段记录为日志 retries 和 CSV probe_retries。仍为空、声部不符或档位不符均会报错，不剔除样本。失败日志附阶段、原因、引擎统计和探针。实测见[四监听者与批量暂停复测](RELEASING.md#四监听者与批量暂停复测)。
 
 ```sh
 godot --path demo --display-driver headless --audio-driver CoreAudio --max-fps 60 --quit-after 1800 -- --hrtf-pressure --hrtf-four-listeners --hrtf-target=25 --hrtf-trace > pressure.log 2>&1
@@ -929,7 +936,7 @@ if AudioManager.set_bus_latency_compensation("Master", frames):
 
 `set_environments(rows)` 原子替换至多八个区域。每项包含 bus、center、extent、blend、send、priority。extent 是盒形半尺寸或 Vector3(半径,0,0)。返回来自定位声源在直达路径遮挡前的单声道汇合。玩家静音应通过直达和返回共同的父总线控制。传空数组平滑撤销环境发送。
 
-`portal_path(entries, ear_room, ear, source_room, source)` 最多接收 32 个门。每项包含两侧整数房间号 a 和 b、中心 center、恰有一个分量为零的半尺寸 extent、0–1 透过功率 open。无通路或输入错误返回空字典。示例用 hops、distance、apparent、bands 和 excess_seconds 中的方向与三带振幅近似门口绕射。五射线受阻时才使用，关门后回到真实声源的材质透射。额外路程未作为干声延迟。门洞更新在物理线程进行，门静止时按移动状态降低查询频率。
+`portal_path(entries, ear_room, ear, source_room, source)` 最多接收 32 个门。每项包含两侧整数房间号 a 和 b、中心 center、恰有一个分量为零的半尺寸 extent、0–1 透过功率 `open`。开度可使用整数或浮点数，`1` 和 `1.0` 均表示完全打开。无通路或输入错误返回空字典。示例用 hops、distance、apparent、bands 和 excess_seconds 中的方向与三带振幅近似门口绕射。五射线受阻时才使用，关门后回到真实声源的材质透射。额外路程未作为干声延迟。门洞更新在物理线程进行，门静止时按移动状态降低查询频率。
 
 `bake_room(size, source, ear, surfaces, order, rate)` 在控制端返回纯湿立体声交错样本。位置相对房间最小角，面系数依次为 −X、+X、−Y、+Y、−Z、+Z，阶数 1–12。失败返回空数组。加载时调用一次即可。
 

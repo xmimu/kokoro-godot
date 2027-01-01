@@ -14,7 +14,7 @@ func run(
 		if arg.begins_with("--expect-audio-driver=") and driver != arg.trim_prefix("--expect-audio-driver="):
 			print("[SMOKE] FAIL: unexpected audio driver: ", driver, " (", arg, ")")
 			return false
-	print("[SMOKE] AudioManager children: ", manager.get_child_count())
+	print("[SMOKE] AudioManager children including internal output: ", manager.get_child_count(true))
 	if not _check_bank(manager) or not manager.set_playback_diagnostics(true):
 		print("[SMOKE] FAIL: bank diagnostics or diagnostic switch")
 		return false

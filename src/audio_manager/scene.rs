@@ -9,7 +9,7 @@ use kokoro::spatial::{
     MAX_LISTENERS, ReverbZone, SpatialListener,
 };
 
-fn number(d: &VarDictionary, key: &str) -> Option<f32> {
+pub(super) fn number(d: &VarDictionary, key: &str) -> Option<f32> {
     let v = d.get(key)?;
     match v.get_type() {
         VariantType::INT => Some(v.try_to::<i64>().ok()? as f32),

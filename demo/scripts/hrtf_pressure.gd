@@ -6,6 +6,7 @@ const FLOOR := 8
 const DEFAULT_TARGET := 25
 const PHASE_MS := 3000
 const SAMPLE_INTERVAL_MS := 15
+const REASON_PARAMETRIC_BANK := 5
 
 func _submit_poses(manager: KokoroAudioManager, group: PackedInt64Array, positions: PackedVector3Array, stats: Dictionary) -> bool:
 	var t := float(stats.sample_position) / float(stats.sample_rate)
@@ -103,7 +104,10 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 			return _failed(manager, "setup", "audio callback warm-up timeout")
 	if still:
 		print("[HRTF] before movement=",manager.stats().binaural_voice_limit)
-	print("[HRTF] driver=", AudioServer.get_driver_name(), " rate=", manager.stats().sample_rate)
+	var rate := int(manager.stats().sample_rate)
+	var fallback := rate not in [44100, 48000]
+	print("[HRTF] driver=", AudioServer.get_driver_name(), " rate=", rate,
+		" bank=", "parametric" if fallback else "measured")
 	var previous_profile := -1
 	var fading := false
 	for phase in ["move", "recover", "resume"]:
@@ -131,7 +135,7 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		var poses := 0
 		var above_target := 0
 		var costs: Array[float] = []
-		var profile_counts := [0, 0, 0]
+		var profile_counts := [0, 0, 0, 0]
 		var changes := 0
 		var retries := 0
 		# Start the pose batch immediately. Sample from the first frame,
@@ -168,9 +172,14 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 				probe = manager.motion_sample()
 				retries += 1
 			var profile := int(probe.get("selected", -1))
-			if probe.get("voice", 0) != handles[0] or profile < AudioEvent.PROFILE_HRTF_LOW or profile > AudioEvent.PROFILE_HRTF_HIGH:
+			if probe.get("voice", 0) != handles[0]:
 				return _failed(manager, phase, "invalid motion probe " + str(probe))
-			profile_counts[profile - AudioEvent.PROFILE_HRTF_LOW] += 1
+			if fallback:
+				if profile != AudioEvent.PROFILE_PARAMETRIC or probe.get("reason", -1) != REASON_PARAMETRIC_BANK:
+					return _failed(manager, phase, "expected parametric fallback " + str(probe))
+			elif profile < AudioEvent.PROFILE_HRTF_LOW or profile > AudioEvent.PROFILE_HRTF_HIGH:
+				return _failed(manager, phase, "expected measured HRTF " + str(probe))
+			profile_counts[profile - AudioEvent.PROFILE_PARAMETRIC] += 1
 			if previous_profile >= 0 and profile != previous_profile:
 				changes += 1
 			previous_profile = profile
@@ -203,7 +212,7 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		costs.sort()
 		var p95 := costs[ceili(poses * 0.95) - 1]
 		print("[HRTF] ", phase, " playing=", playing, " min=", min_limit, " max=", max_limit,
-			" low=", profile_counts[0], " medium=", profile_counts[1], " high=", profile_counts[2], " changes=", changes,
+			" parametric=", profile_counts[0], " low=", profile_counts[1], " medium=", profile_counts[2], " high=", profile_counts[3], " changes=", changes,
 			" end=", end.binaural_voice_limit, " poses=", poses, " retries=", retries, " max_pending=", max_pending, " peak=", peak, " min_peak=", min_peak, " silent=", silent, " above_target=", above_target, " sampled_render_p95_pct=", p95)
 		if end.dropped_commands != 0 or p95 <= 0.0:
 			return _failed(manager, phase, "command loss or zero p95 " + str(end))

@@ -9,7 +9,7 @@ fn portal(v: Variant) -> Option<Portal> {
         rooms: [room("a")?, room("b")?],
         center: d.get("center")?.try_to::<Vector3>().ok()?.to_array(),
         extent: d.get("extent")?.try_to::<Vector3>().ok()?.to_array(),
-        open: d.get("open")?.try_to::<f64>().ok()? as f32,
+        open: scene::number(&d, "open")?,
     })
 }
 #[godot_api(secondary)]

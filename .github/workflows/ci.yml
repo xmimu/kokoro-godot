@@ -30,12 +30,28 @@ jobs:
           cargo fetch --locked
       - name: Test adapter and trace export
         run: cargo test --release --locked
+      - name: Seed another extension without a trailing newline
+        shell: bash
+        run: |
+          mkdir -p demo/.godot
+          printf '%s' 'res://addons/kokoro/kokoro.gdextension.extra' > demo/.godot/extension_list.cfg
       - name: Build and stage addon (Unix)
         if: runner.os != 'Windows'
-        run: bash tools/build.sh
+        run: |
+          bash tools/build.sh
+          bash tools/build.sh
       - name: Build and stage addon (Windows)
         if: runner.os == 'Windows'
-        run: ./tools/build.ps1 -Release
+        run: |
+          ./tools/build.ps1 -Release
+          ./tools/build.ps1 -Release
+      - name: Check staging preserves other extensions and is idempotent
+        shell: bash
+        run: |
+          list=demo/.godot/extension_list.cfg
+          entry=res://addons/kokoro/kokoro.gdextension
+          diff -u <(printf '%s\n' "$entry.extra" "$entry") <(tr -d '\r' < "$list")
+          printf '%s\n' "$entry" > "$list"
       - name: Import demo and run smoke test
         if: runner.os == 'Linux'
         timeout-minutes: 5
@@ -53,10 +69,20 @@ jobs:
             ./"$godot" --headless --path demo --script "$PWD/tools/check_${probe}.gd" 2>&1 | tee "$probe.log"
             if grep -E '^(SCRIPT ERROR|ERROR):|already bound|ObjectDB.*leaked|\[panic ' "$probe.log"; then exit 1; fi
           done
-          ./"$godot" --headless --path demo -- --smoke-test | tee smoke.log
+          GODOT="$PWD/$godot" bash tools/check_shutdown.sh
+          ./"$godot" --headless --path demo --script "$PWD/tools/check_runtime.gd" 2>&1 | tee runtime.log
+          grep -Fxq '[RUNTIME] PASS' runtime.log
+          if grep -E '^(SCRIPT ERROR|ERROR):|already bound|ObjectDB.*leaked|\[panic ' runtime.log |
+              grep -Ev '^ERROR: Kokoro: (MissingProbe clips |set_binaural failed: capacity exceeded: voice effect memory$)'; then exit 1; fi
+          ./"$godot" --headless --path demo -- --smoke-test 2>&1 | tee smoke.log
           grep -Fq '[SMOKE] RESULT: PASS' smoke.log
-          ./"$godot" --headless --path demo --quit-after 2800 -- --hrtf-pressure | tee pressure.log
-          grep -Fq '[HRTF] RESULT: PASS' pressure.log
+          if grep -E '^(SCRIPT ERROR|ERROR):|already bound|ObjectDB.*leaked|\[panic ' smoke.log; then exit 1; fi
+          ./"$godot" --headless --path demo --quit-after 2800 -- --hrtf-pressure --hrtf-trace 2>&1 | tee pressure.log
+          grep -Fq 'bank=measured' pressure.log
+          printf '\n[audio]\ndriver/mix_rate=96000\n' >> demo/project.godot
+          ./"$godot" --headless --path demo --quit-after 2800 -- --hrtf-pressure --hrtf-trace 2>&1 | tee pressure96.log
+          grep -Fq 'rate=96000 bank=parametric' pressure96.log
+          python3 tools/summarize_hrtf_trace.py pressure.log pressure96.log
       - name: Build universal macOS plugin
         if: github.ref == 'refs/heads/main' && runner.os == 'macOS'
         shell: bash

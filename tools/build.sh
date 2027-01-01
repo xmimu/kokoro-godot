@@ -38,9 +38,12 @@ cp "$source" "$demo_addon/bin/$lib"
 
 list="$root/demo/.godot/extension_list.cfg"
 extension="res://addons/kokoro/kokoro.gdextension"
-if [[ ! -s "$list" ]] || ! grep -qx "$extension" "$list"; then
+if [[ ! -s "$list" ]] || ! grep -Fxq -e "$extension" -e "$extension"$'\r' "$list"; then
   mkdir -p "$(dirname "$list")"
-  printf '%s\n' "$extension" > "$list"
+  if [[ -s "$list" && -n "$(tail -c 1 "$list")" ]]; then
+    printf '\n' >> "$list"
+  fi
+  printf '%s\n' "$extension" >> "$list"
 fi
 
 echo "Godot addon staged in $addon and synced to $demo_addon."

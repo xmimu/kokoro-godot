@@ -39,13 +39,14 @@ try {
 
     $list = Join-Path $root 'demo/.godot/extension_list.cfg'
     $extension = 'res://addons/kokoro/kokoro.gdextension'
-    $needsWrite = !(Test-Path -LiteralPath $list) -or (Get-Item -LiteralPath $list).Length -eq 0
-    if (!$needsWrite) {
-        $needsWrite = -not (Select-String -LiteralPath $list -SimpleMatch -Pattern $extension -Quiet)
-    }
-    if ($needsWrite) {
+    $contents = if (Test-Path -LiteralPath $list) { [IO.File]::ReadAllText($list) } else { '' }
+    if (($contents -split '\r?\n') -cnotcontains $extension) {
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $list) | Out-Null
-        Set-Content -LiteralPath $list -Value $extension -Encoding ascii
+        $line = $extension + [Environment]::NewLine
+        if ($contents.Length -gt 0 -and !$contents.EndsWith("`n")) {
+            $line = [Environment]::NewLine + $line
+        }
+        [IO.File]::AppendAllText($list, $line, [Text.UTF8Encoding]::new($false))
     }
 } finally {
     Pop-Location

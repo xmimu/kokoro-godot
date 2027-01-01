@@ -247,7 +247,7 @@ func _ready() -> void:
 		await _go(KEY_F1 + i, i)
 		await _go(KEY_ESCAPE, -1)
 	await get_tree().create_timer(0.2).timeout
-	_check(AudioManager.get_child_count() == 0, "players retired")
+	_check(AudioManager.get_child_count(true) == 0, "players retired")
 	print("[SCENES] RESULT: ", "PASS" if ok else "FAIL")
 	get_tree().quit(0 if ok else 1)
 
@@ -289,7 +289,9 @@ func _at(index: int) -> bool:
 			await get_tree().process_frame
 			state = AudioManager.stats()
 	return _check(not state.is_empty() and state.active_voices == 0 and state.total_plays == 0
-		and (state.binaural_voice_limit > 0 if index == 4 else state.binaural_voice_limit == 0) and AudioManager.get_child_count() == 1, "fresh runtime for " + path)
+		and (state.binaural_voice_limit > 0 if index == 4 else state.binaural_voice_limit == 0)
+		and AudioManager.get_child_count() == 0 and AudioManager.get_child_count(true) == 1,
+		"fresh runtime for " + path)
 
 func _check(result: bool, description: String) -> bool:
 	if not result:
