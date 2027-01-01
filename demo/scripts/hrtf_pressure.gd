@@ -87,7 +87,20 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	if not manager.probe_motion(handles[0]):
 		return _failed(manager, "setup", "enable probe")
 	var still := "--hrtf-still" in OS.get_cmdline_user_args()
-	await tree.create_timer(6.0 if still else 0.2).timeout
+	# Engine time can advance before the Dummy driver consumes the play batch.
+	# Keep the warm-up outside all measured phases and bound it in wall time.
+	var warmup := Time.get_ticks_msec()
+	var minimum_ms := 6000 if still else 200
+	while true:
+		await tree.process_frame
+		var elapsed := Time.get_ticks_msec() - warmup
+		if elapsed < minimum_ms:
+			continue
+		var ready := manager.stats()
+		if ready.real_voices == COUNT and ready.binaural_target_percent == target and manager.motion_sample().get("voice", 0) == handles[0]:
+			break
+		if elapsed >= minimum_ms + 1500:
+			return _failed(manager, "setup", "audio callback warm-up timeout")
 	if still:
 		print("[HRTF] before movement=",manager.stats().binaural_voice_limit)
 	print("[HRTF] driver=", AudioServer.get_driver_name(), " rate=", manager.stats().sample_rate)
