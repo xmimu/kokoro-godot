@@ -277,7 +277,7 @@ func _check_bank(manager: KokoroAudioManager) -> bool:
 	bank.events.append(stream)
 	if not manager.validate_bank(bank).is_empty():
 		return false
-	stream.clip_loop_end_frames = PackedInt32Array([999999])
+	stream.clip_loop_end_frames = PackedInt32Array([2147483647])
 	var invalid := manager.validate_bank(bank)
 	return invalid.size() == 1 and invalid[0].field == "clip_loop_end_frames"
 

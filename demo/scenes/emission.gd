@@ -14,7 +14,7 @@ func _begin() -> void:
 	var probe := AudioEvent.new()
 	probe.event_name = "SFX.Direction"
 	probe.bus = "SFX"
-	probe.clips = PackedStringArray(["res://audio/pickup.wav"])
+	probe.clips = PackedStringArray(["res://audio/current.wav"])
 	probe.looping = true
 	probe.spatial = true
 	probe.attenuation_model = 3

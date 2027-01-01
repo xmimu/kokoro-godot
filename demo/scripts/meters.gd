@@ -24,8 +24,8 @@ func _process(delta: float) -> void:
 
 func _draw() -> void:
 	draw_rect(Rect2(0, 114, 960, 200), Color("101724"))
-	_channel(170, "MUSIC", music, Color("6ce5c5"))
-	_channel(258, "SFX", sfx, Color("82c9ff"))
+	_channel(170, "背景声", music, Color("6ce5c5"))
+	_channel(258, "音效", sfx, Color("82c9ff"))
 
 func _channel(y: int, title: String, values: PackedFloat32Array, color: Color) -> void:
 	var peak := values[POINTS - 1]

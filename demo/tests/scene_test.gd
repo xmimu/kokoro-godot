@@ -6,10 +6,19 @@ const Probe := preload("res://scripts/smoke_test.gd")
 var ok := true
 
 func _ready() -> void:
-	AudioServer.set_bus_volume_db(0, -60.0)
 	await get_tree().process_frame
 	print("[SCENES] driver=", AudioServer.get_driver_name(), " rate=", AudioServer.get_mix_rate())
 	_check(AudioManager.stats().is_empty(), "menu is silent")
+	_click(Vector2(486, 515))
+	_check(AudioManager.output_level == 0 and AudioServer.is_bus_mute(0), "global zero mutes")
+	_click(Vector2(659, 515))
+	_check(AudioManager.output_level == 100 and not AudioServer.is_bus_mute(0), "full level")
+	_click(Vector2(573, 515))
+	_check(AudioManager.output_level == 50, "slider midpoint")
+	_key(KEY_MINUS)
+	_check(AudioManager.output_level == 45, "quieter hotkey")
+	_key(KEY_EQUAL)
+	_check(absf(AudioServer.get_bus_volume_db(0) - (-60.0 + linear_to_db(0.25))) < 0.01, "output trim")
 	_key(KEY_C)
 	_key(KEY_2)
 	_key(KEY_ESCAPE)
@@ -19,7 +28,10 @@ func _ready() -> void:
 	if await _at(0):
 		_click(Vector2(85, 425))
 		await get_tree().create_timer(0.2).timeout
-		_check(AudioManager.stats().active_voices == 1, "click starts streaming music")
+		_check(AudioManager.stats().active_voices == 1, "click starts streaming surf")
+		_click(Vector2(486,515))
+		_check(AudioServer.is_bus_mute(0) and AudioManager.stats().active_voices==1, "mute keeps stream alive")
+		_click(Vector2(573,515))
 		_key(KEY_M)
 		_key(KEY_E)
 		_key(KEY_SPACE)
@@ -252,6 +264,8 @@ func _at(index: int) -> bool:
 	var scene := get_tree().current_scene
 	if not _check(scene != null and scene.scene_file_path == path, "navigate to " + path):
 		return false
+	var slider := scene.find_child("MasterVolume", true, false) as HSlider
+	_check(slider != null and slider.value == 50 and AudioManager.output_level == 50, "shared level in " + path)
 	var state := AudioManager.stats()
 	if index < 0:
 		return _check(state.is_empty(), "menu released runtime")

@@ -26,7 +26,7 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	print("[HRTF] target=", target)
 	var event := AudioEvent.new()
 	event.event_name = "HRTF.Pressure"
-	event.clips = PackedStringArray(["res://audio/pickup.wav"])
+	event.clips = PackedStringArray(["res://audio/current.wav"])
 	event.looping = true
 	event.spatial = true
 	event.volume = 0.005

@@ -5,14 +5,14 @@ signal action(key: Key)
 
 const MENU := "res://main.tscn"
 const SCENES := [
-	{"id": "playback", "title": "播放与流式音乐", "detail": "音效、循环与静音", "color": Color("6ce5c5"), "tab": "播放"},
+	{"id": "playback", "title": "流式播放", "detail": "海浪、枪声与静音", "color": Color("6ce5c5"), "tab": "播放"},
 	{"id": "spatial", "title": "空间定位", "detail": "移动、双耳与 HRTF", "color": Color("82c9ff"), "tab": "空间"},
 	{"id": "objects", "title": "对象与实例", "detail": "材质、参数与追踪", "color": Color("ffa983"), "tab": "对象"},
 	{"id": "mix", "title": "动态混音", "detail": "水下、压缩与闪避", "color": Color("bdabff"), "tab": "混音"},
 	{"id": "propagation", "title": "回声站", "detail": "穿过大厅，循声开门", "color": Color("f4cd77"), "tab": "回声"},
 	{"id": "voices", "title": "声部管理", "detail": "虚拟化与半径限制", "color": Color("ee99ca"), "tab": "声部"},
 	{"id": "emission", "title": "指向与空气吸收", "detail": "朝向、距离与频带损耗", "color": Color("84d6e4"), "tab": "指向"},
-	{"id": "snapshots", "title": "战斗与暂停", "detail": "听音乐与音效如何让位", "color": Color("f8b792"), "tab": "战斗"},
+	{"id": "snapshots", "title": "战斗与暂停", "detail": "听背景声与音效如何让位", "color": Color("f8b792"), "tab": "战斗"},
 ]
 const BG := Color("0c111c")
 const PANEL := Color("172132")
@@ -23,6 +23,8 @@ const MINT := Color("6ce5c5")
 var scene_index := -1
 var status: Label
 var stats: Label
+var volume: HSlider
+var volume_value: Label
 var credits: ColorRect
 var accent := MINT
 var buttons := {}
@@ -52,10 +54,37 @@ func build(scene_path: String) -> void:
 	_block(self, Rect2(0, 492, 960, 48), BG)
 	_block(self, Rect2(0, 492, 960, 1), LINE)
 	if scene_index < 0:
-		_label(self, "测试中按 F1 – F8 切换场景，按 Esc 返回菜单", Rect2(32, 493, 580, 46), 14, SUB)
+		_label(self, "测试中按 F1 – F8 切换场景，按 Esc 返回菜单", Rect2(32, 493, 390, 46), 14, SUB)
 	else:
-		stats = _label(self, "", Rect2(32, 493, 605, 46), 14, SUB)
-	_button(self, "C    Viking v2 T  ·  CC BY 4.0  署名", Rect2(650, 500, 278, 32), _show_credits, 14)
+		stats = _label(self, "", Rect2(32, 493, 390, 46), 14, SUB)
+	_label(self, "总音量", Rect2(427, 492, 56, 48), 15)
+	volume = HSlider.new()
+	volume.name = "MasterVolume"
+	volume.position = Vector2(485, 497)
+	volume.size = Vector2(176, 38)
+	volume.min_value = 0
+	volume.max_value = 100
+	volume.step = 1
+	volume.value = AudioManager.output_level
+	volume.focus_mode = FOCUS_NONE
+	volume.tooltip_text = "全部场景共用    − / + 调节    0 静音"
+	volume.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+	volume.add_theme_stylebox_override("slider", _style(LINE, LINE))
+	volume.add_theme_stylebox_override("grabber_area", _style(MINT, MINT))
+	volume.add_theme_stylebox_override("grabber_area_highlight", _style(WHITE, WHITE))
+	add_child(volume)
+	volume_value = _label(self, "", Rect2(665, 492, 51, 48), 15, MINT)
+	volume_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	volume_value.text = _volume_text()
+	volume.value_changed.connect(_volume_changed)
+	_button(self, "C    Viking v2 T · 音效署名", Rect2(735, 500, 193, 32), _show_credits, 14)
+
+func _volume_text() -> String:
+	return "静音" if volume.value == 0 else "%d%%" % int(volume.value)
+
+func _volume_changed(value: float) -> void:
+	AudioManager.set_output_level(int(value))
+	volume_value.text = _volume_text()
 
 func _build_menu() -> void:
 	_block(self, Rect2(0, 0, 960, 540), BG)
@@ -119,7 +148,7 @@ func configure(hint: String, keys: Dictionary) -> void:
 
 func refresh(summary: String, values: Dictionary) -> void:
 	status.text = summary
-	stats.text = "%d Hz      实声 %d     虚拟 %d     播放 %d     抢占 %d      峰值 %.2f      %.1f s" % [
+	stats.text = "%d Hz   实声 %d   虚拟 %d   播放 %d   抢占 %d   峰值 %.2f   %.1fs" % [
 		values.get("sample_rate", 0), values.get("real_voices", 0), values.get("virtual_voices", 0),
 		values.get("total_plays", 0), values.get("stolen_voices", 0),
 		values.get("master_peak", 0.0), values.get("audio_time_seconds", 0.0)]
@@ -133,6 +162,8 @@ func _input(event: InputEvent) -> void:
 			credits.hide()
 		else:
 			return
+	elif key in [KEY_MINUS, KEY_KP_SUBTRACT, KEY_EQUAL, KEY_PLUS, KEY_KP_ADD]:
+		volume.value += -5 if key in [KEY_MINUS, KEY_KP_SUBTRACT] else 5
 	elif key == KEY_C:
 		_show_credits()
 	elif key >= KEY_F1 and key < KEY_F1 + SCENES.size():
@@ -169,6 +200,7 @@ func _show_credits() -> void:
 		notice.selection_enabled = true
 		var text := AudioManager.builtin_hrtf_notice()
 		notice.text = text if not text.is_empty() else "本构建未包含 HRTF 数据。"
+		notice.text += "\n\n" + FileAccess.get_file_as_string("res://audio/SOURCES.txt")
 		credits.add_child(notice)
 		_button(credits, "C  /  Esc      关闭署名", Rect2(361, 464, 238, 44), credits.hide)
 	credits.show()

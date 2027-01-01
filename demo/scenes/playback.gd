@@ -10,7 +10,7 @@ func _begin() -> void:
 	setup.add_shoot(AudioManager)
 	AudioManager.add_limiter_effect("Master", 0.95)
 	hud.configure("按 R 开始流式循环，连续按空格试听随机音效。第 5 个并发音效会抢占最早的一声。", {
-		KEY_R: "播放音乐", KEY_SPACE: "随机音效", KEY_M: "音乐静音", KEY_E: "自动增益",
+		KEY_R: "播放海浪", KEY_SPACE: "随机音效", KEY_M: "背景声静音", KEY_E: "自动增益",
 	})
 
 func _tick(delta: float) -> void:

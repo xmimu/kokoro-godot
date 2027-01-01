@@ -45,7 +45,7 @@ func _begin() -> void:
 		label.modulate = Color("ffcf80") if pair[0]==Vector3.ZERO else Color("b9d3ed")
 		add_child(label)
 	_set_track(0)
-	hud.configure("戴耳机按 B + R 试听，T 切换水平、纵向和随机球面。听者面向「前」，画面为斜侧视图。", {
+	hud.configure("按 B 开启双耳，R 听流水，T 切换水平、纵向和随机球面。听者面向「前」。", {
 		KEY_F: "单次播放", KEY_R: "连续试听", KEY_P: "暂停移动", KEY_T: "切换轨迹", KEY_B: "实测 HRTF", KEY_H: "双耳开关",
 	})
 

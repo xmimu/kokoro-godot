@@ -16,8 +16,10 @@ func add_music(manager: KokoroAudioManager) -> AudioEvent:
 	var music_event := _make_event(
 		"Music.Loop",
 		["res://audio/music_loop.wav"],
-		"Music", true, false, 0, PackedFloat32Array(), 0.7, 1.0, 1, false)
+		"Music", true, false, 0, PackedFloat32Array(), 0.44, 1.0, 1, false)
 	music_event.streaming = true
+	music_event.volume_randomization = 0.0
+	music_event.pitch_randomization = 0.0
 	_add_rtpc(music_event, "MusicEnergy", 0, 0.0, 1.0, 0.35, 1.0)
 	manager.add_event(music_event)
 	return music_event
@@ -31,7 +33,7 @@ func add_shoot(manager: KokoroAudioManager) -> void:
 func add_actors(manager: KokoroAudioManager) -> void:
 	var footstep_event := _make_event(
 		"SFX.Footstep",
-		["res://audio/footstep.wav", "res://audio/pickup.wav"],
+		["res://audio/footstep.wav", "res://audio/wood.wav"],
 		"SFX", false, true, 0, PackedFloat32Array(), 0.8, 1.0, 0, false)
 	footstep_event.clip_switch_groups = PackedStringArray(["Surface", "Surface"])
 	footstep_event.clip_switch_values = PackedStringArray(["Metal", "Wood"])
@@ -39,7 +41,7 @@ func add_actors(manager: KokoroAudioManager) -> void:
 	manager.add_event(footstep_event)
 	var actor_loop_event := _make_event(
 		"SFX.ActorLoop",
-		["res://audio/pickup.wav"],
+		["res://audio/fire.wav"],
 		"SFX", true, true, 0, PackedFloat32Array(), 0.35, 1.0, 1, false)
 	actor_loop_event.fade_in_ms = 60.0
 	actor_loop_event.fade_out_ms = 120.0
@@ -56,12 +58,12 @@ func add_spatial(manager: KokoroAudioManager) -> void:
 	manager.add_event(_make_event(
 		"SFX.Spatial",
 		["res://audio/pickup.wav"],
-		"SFX", false, true, 0, PackedFloat32Array(), 0.9, 1.0, 0, false))
+		"SFX", false, true, 0, PackedFloat32Array(), 0.30, 1.0, 1, true))
 
 func add_orbit(manager: KokoroAudioManager) -> void:
 	add_spatial(manager)
 	var orbit := _make_event("SFX.Orbit", ["res://audio/orbit.wav"], "SFX",
-		true,true,0,PackedFloat32Array(),0.48,1.0,1,true)
+		true,true,0,PackedFloat32Array(),0.23,1.0,1,true)
 	orbit.pitch_randomization = 0
 	orbit.volume_randomization = 0
 	orbit.fade_in_ms = 45
@@ -69,9 +71,9 @@ func add_orbit(manager: KokoroAudioManager) -> void:
 	manager.add_event(orbit)
 
 func add_walk(manager: KokoroAudioManager) -> void:
-	add_garden(manager)
+	add_garden(manager, "res://audio/radio.wav", 0.36)
 	var motor := _make_event("Walk.engine", ["res://audio/engine.wav"], "SFX",
-		true,true,0,PackedFloat32Array(),0.64,1.0,1,true)
+		true,true,0,PackedFloat32Array(),0.92,1.0,1,true)
 	motor.pitch_randomization = 0
 	motor.volume_randomization = 0
 	motor.min_distance = 3
@@ -84,11 +86,11 @@ func add_walk(manager: KokoroAudioManager) -> void:
 			"SFX", false, true, 0, PackedFloat32Array(), 0.22 if clip == "footstep" else 0.6, 1.0, 4, true)
 		manager.add_event(event)
 
-func add_garden(manager: KokoroAudioManager) -> void:
+func add_garden(manager: KokoroAudioManager, clip := "res://audio/fire.wav", gain := 0.29) -> void:
 	var garden_event := _make_event(
 		"SFX.Garden",
-		["res://audio/pickup.wav"],
-		"SFX", true, true, 0, PackedFloat32Array(), 0.5, 1.0, 0, false)
+		[clip],
+		"SFX", true, true, 0, PackedFloat32Array(), gain, 1.0, 0, false)
 	garden_event.voice_group = 7
 	garden_event.spatial_profile = AudioEvent.PROFILE_HRTF_LOW
 	garden_event.volume_randomization = 0.0
