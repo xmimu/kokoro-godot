@@ -19,8 +19,9 @@
 | 0.5.2 多段均衡与 0.6.4 指向、空气吸收 | 核心 commit `138a346a42c56aacf1c07c34530a1e1991e53746` | Godot 4.7.2 macOS arm64 导出包通过[八场景与冒烟回归](GODOT.md#场景切换回归)，详见[实测](#均衡与指向复测) |
 | 0.5 混音与 DSP 收尾 | 核心 commit `cdbe88b3cf138572346c921ed86ad5ce916feb2c` | Godot 4.7.2 macOS arm64，沿用 F8 对比[真峰值限幅与旁路](#真峰值限幅与重采样复测) |
 | 0.6 四监听者与 HRTF | 核心 commit `a7d6da9572f748592da0c2186f58d379d41bfbf1` | [四监听者与批量暂停复测](#四监听者与批量暂停复测) |
+| 0.6.0 | 核心 commit `98efb9414a09be1b12427993a4b82c532bc7372c` | 合并交付 0.5 和 0.6 功能，正式发布前复核三平台 CI、导出包与听评。 |
 
-- 适配器包版本仍为 `0.3.0`，与核心发布独立。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
+- 适配器与核心目标版本均为 `0.6.0`。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
 - `7e55d82` 集成时的 Windows Release DLL SHA-256 为 `960abe2535630f5a8d8ff9ad25725755ceeead057e7bc36c45b9209e84665a41`。当时已对本地 ZIP 解包复测。
 - `cefaeec` 本地联调的 Windows Release DLL SHA-256 为 `b2f92563a6914c647a3c23e6f12fb89861e92af777b5514f8cdb116cddd88aaa`。
 - `5ea9c45` 本地联调的 Windows Release DLL SHA-256 为 `fc6382bfd1e76209e7ea5045128b07c9afec1abc931695f59dda05dfda99d17f`。构建、插件和 Demo 三处一致。Debug / Release 各 3 项单测通过，严格 Clippy、rustdoc、fmt 和 Rust 1.94.1 检查通过。四次冒烟均为 44100 Hz，丢命令、丢通知和流欠载为 0。本轮未生成发布包，未跑远程 CI、macOS CoreAudio、设备长测或实测 HRIR 听评。Windows 首次导入需注意[扩展清单](GODOT.md#方式-a使用-demo-工程)。
@@ -103,7 +104,7 @@ addons/kokoro/
 
 - 动态库由目标平台分别构建。macOS 分发建议合并为 universal 二进制并按需签名和公证。
 - 默认动态库包含 [Viking v2 T](GODOT.md#内置-viking-v2-t)。构建脚本在同步前检查数据集 DOI 和许可链接。保留 `THIRD_PARTY_NOTICES.txt`，将其内容加入产品第三方声明，或通过 `AudioManager.builtin_hrtf_notice()` 展示相同内容。导出 Demo 后运行 `-- --scene-test` 检查八个场景能否切换，再运行 `-- --smoke-test` 核对 PCK 中的文件。按 `C` 可查看全文。
-- 打 tag（如 `v0.3.0`）时附上 checksums，并在干净临时工程里用发布包执行一次 `--import` 与 `--smoke-test`。
+- 打 tag（如 `v0.6.0`）时附上 checksums，并在干净临时工程里用发布包执行一次 `--import` 与 `--smoke-test`。
 - 面向 Godot Asset Library 发布时，将 `addons/kokoro/` 作为 zip 的根目录结构打包。
 
 ## 混音自动化与空间档位复测
