@@ -23,6 +23,7 @@ use crate::audio_stream::MiddlewareAudioStream;
 mod convolution;
 mod diagnostics;
 mod motion;
+mod music;
 mod programme;
 mod rooms;
 mod scene;
@@ -102,8 +103,8 @@ pub struct KokoroAudioManager {
     #[export(enum = (Off, Error, Warn, Info, Debug, Trace))]
     #[init(val = 2)]
     pub initial_log_level: i32,
-    #[export(flags = (Engine, Device, Asset, Bank, Streaming, Mixing, Spatial))]
-    #[init(val = 127)]
+    #[export(flags = (Engine, Device, Asset, Bank, Streaming, Mixing, Spatial, Music))]
+    #[init(val = 255)]
     pub initial_log_categories: i32,
     #[export]
     #[init(val = true)]
@@ -380,6 +381,8 @@ impl KokoroAudioManager {
     pub const LOG_MIXING: i32 = kokoro::engine::LogCategory::Mixing as i32;
     #[constant]
     pub const LOG_SPATIAL: i32 = kokoro::engine::LogCategory::Spatial as i32;
+    #[constant]
+    pub const LOG_MUSIC: i32 = kokoro::engine::LogCategory::Music as i32;
     #[constant]
     pub const LOG_ALL: i32 = LogFilter::ALL as i32;
 

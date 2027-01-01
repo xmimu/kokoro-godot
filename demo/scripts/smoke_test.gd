@@ -222,6 +222,9 @@ func run(
 	if not await _check_trace(scene, manager):
 		print("[SMOKE] FAIL: footstep trace or JSONL export")
 		ok = false
+	if not await _check_music(tree, manager):
+		print("[SMOKE] FAIL: synchronized stems, beat, bar or parent cancellation")
+		ok = false
 	manager.set_playback_diagnostics(false)
 	if not await _check_profiles_and_fader(tree, manager):
 		print("[SMOKE] FAIL: spatial profiles or fader automation")
@@ -768,3 +771,75 @@ static func peak_over_window(tree: SceneTree, manager: KokoroAudioManager, bus: 
 			return peak
 	print("[SMOKE] Timed out waiting for ", bus)
 	return -1.0
+
+func _check_music(tree: SceneTree, manager: KokoroAudioManager) -> bool:
+	var setup := preload("res://scripts/kokoro_audio_setup.gd").new()
+	if not setup.add_music_layers(manager):
+		return false
+	var owner := manager.create_audio_object()
+	var recorder := manager.subscribe_trace(128)
+	var rate := int(manager.stats().sample_rate)
+	var start := int(manager.stats().sample_position) + roundi(rate * 0.2)
+	var tempo := [{"beat": 0, "bpm": 600, "beats_per_bar": 4}, {"beat": 3, "bpm": 480, "beats_per_bar": 4}]
+	var stems := manager.post_music(owner, start, tempo, {
+		"role": "segment", "grid": "beat", "at": start, "tracks": setup.music_tracks()})
+	if stems.is_empty() or stems.children.size() != 2 or stems.target_sample != start:
+		return false
+	var parent: int = stems.parent_id
+	if not manager.set_instance_parameter(parent, "MusicEnergy", 0.5):
+		return false
+	var hit := manager.schedule_music(parent, {
+		"role": "stinger", "grid": "beat", "at": start + 1, "tracks": [{"event": "Layer.Chime"}]})
+	var next := manager.schedule_music(parent, {
+		"role": "segment", "grid": "bar", "at": start + 1, "crossfade_frames": 256,
+		"tracks": [{"event": "Layer.Fire"}]})
+	var pending := manager.schedule_music(parent, {
+		"role": "layer", "grid": "exact", "at": start + 5 * rate, "tracks": setup.music_tracks()})
+	if hit.is_empty() or next.is_empty() or pending.is_empty():
+		return false
+	if hit.target_sample != start + roundi(rate * 0.1) or next.target_sample != start + roundi(rate * 0.425):
+		return false
+	# Hold just one stem past both deadlines. Neither stem may replace the fire.
+	var blocked := manager.schedule_music(parent, {
+		"role": "segment", "grid": "beat", "at": next.target_sample + 1, "retries": 1,
+		"tracks": [{"event": "Layer.Creek"}, {"event": "Layer.Fire"}]})
+	if blocked.is_empty():
+		return false
+	manager.pause(blocked.children[1].voice)
+	await tree.create_timer(0.95).timeout
+	for child in blocked.children:
+		if manager.instance_status(child.instance).get("reason") != "NotReady":
+			return false
+	if manager.instance_status(next.children[0].instance).get("state") != "Playing":
+		return false
+	if manager.instance_status(stems.children[0].instance).get("state") != "Finished" or not manager.stop_instance(parent):
+		return false
+	await tree.create_timer(0.18).timeout
+	var starts := {}
+	var cancelled := 0
+	var deferred := {}
+	for row in manager.read_trace(recorder, 128):
+		if row.get("parent_id") != parent:
+			continue
+		if row.kind == "Started":
+			if row.target_sample != row.sample_position or row.requested_sample != row.sample_position:
+				return false
+			starts[row.instance] = [row.sync_group, row.sample_position, row.voice]
+		elif row.kind == "Deferred" and row.sync_group == blocked.sync_group:
+			if row.requested_sample != blocked.target_sample or row.sample_position != blocked.target_sample or row.reason != "NotReady":
+				return false
+			deferred[row.instance] = row.target_sample
+		elif row.kind == "Cancelled" and row.sync_group == pending.sync_group and row.reason == "Stopped":
+			cancelled += 1
+	for group in [stems, hit, next]:
+		for child in group.children:
+			if starts.get(child.instance) != [group.sync_group, group.target_sample, child.voice]:
+				return false
+	for child in blocked.children:
+		if deferred.get(child.instance) != start + roundi(rate * 0.675):
+			return false
+	for child in pending.children:
+		if manager.instance_status(child.instance).get("state") != "Cancelled":
+			return false
+	print("[SMOKE] music parent=", parent, " stems=", start, " beat=", hit.target_sample, " bar=", next.target_sample, " deferred=", deferred.size(), " cancelled=", cancelled)
+	return starts.size() == 4 and cancelled == 2 and manager.instance_status(parent).get("state") == "Finished" and manager.unsubscribe_trace(recorder) and manager.destroy_audio_object(owner)

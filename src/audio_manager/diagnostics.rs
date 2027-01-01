@@ -40,6 +40,15 @@ fn trace_row(trace: VoiceTrace) -> VarDictionary {
     if let Some(instance) = trace.instance {
         result.set("instance", instance.0 as i64);
     }
+    if let Some(id) = trace.parent {
+        result.set("parent_id", id.0 as i64);
+    }
+    if let Some(id) = trace.sync_group {
+        result.set("sync_group", id as i64);
+    }
+    if let Some(frame) = trace.target_sample {
+        result.set("target_sample", frame as i64);
+    }
     if let Some(id) = trace.object {
         result.set("object_id", id.0 as i64);
     }
@@ -75,7 +84,7 @@ impl KokoroAudioManager {
     pub(crate) fn set_log_filter(
         &mut self,
         level: i32,
-        #[opt(default = 127)] categories: i32,
+        #[opt(default = 255)] categories: i32,
     ) -> bool {
         let Some(filter) = LogFilter::new(level as u32, categories as u32) else {
             return false;

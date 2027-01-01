@@ -168,7 +168,7 @@ fn listener(d: &VarDictionary) -> Option<SpatialListener> {
 
 // Parse the whole batch before enqueueing any change. An invalid element must
 // never silently turn a replacement into a partial update or clear.
-fn rows<T>(
+pub(super) fn rows<T>(
     array: &VarArray,
     limit: usize,
     parse: impl Fn(&VarDictionary) -> Option<T>,

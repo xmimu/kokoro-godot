@@ -26,7 +26,7 @@ func _ready() -> void:
 	# Exercise a mouse click on a menu card and a control, then keyboard navigation.
 	_click(Vector2(150, 224))
 	if await _at(0):
-		_click(Vector2(85, 425))
+		_click(Vector2(85, 403))
 		await get_tree().create_timer(0.2).timeout
 		_check(AudioManager.stats().active_voices == 1, "click starts streaming surf")
 		_click(Vector2(486,515))
@@ -36,6 +36,13 @@ func _ready() -> void:
 		_key(KEY_E)
 		_key(KEY_SPACE)
 		_check(get_tree().current_scene.muted and get_tree().current_scene.automatic, "playback controls")
+		_key(KEY_G)
+		await get_tree().create_timer(0.35).timeout
+		var playback = get_tree().current_scene
+		_check(playback.parent > 0 and AudioManager.instance_status(playback.parent).get("state") == "Playing", "synchronized ambience")
+		_key(KEY_J)
+		_key(KEY_Q)
+		_check(not playback.next_segment.is_empty(), "bar transition scheduled before scene exit")
 	if await _go(KEY_F2, 1):
 		_key(KEY_B)
 		_key(KEY_R)

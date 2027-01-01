@@ -405,7 +405,7 @@ func _on_shoot() -> void:
 
 | 菜单键 / 快捷键 | 独立场景 | 操作 |
 | --- | --- | --- |
-| 1 / F1 | [流式播放](../demo/scenes/playback.tscn) | `R` 播放或从头重播流式循环，`Space` 播放随机音效，`M` 静音或恢复背景总线，`E` 切换自动增益 |
+| 1 / F1 | [流式播放](../demo/scenes/playback.tscn) | `R` 播放或从头重播流式循环，`Space` 播放随机音效，`M` 静音或恢复背景总线，`E` 切换自动增益，`G` 启停[同步双轨](#音乐与容器)，`Q` 切换段落，`J` 预约提示音 |
 | 2 / F2 | [空间定位](../demo/scenes/spatial.tscn) | `F` 单次、`R` 连续试听流水，`T` 切换水平、纵向和随机球面，`P` 暂停或恢复移动。`B` 启用 Viking v2 T（44.1 / 48 kHz，其他采样率回退到参数模型），`H` 关闭双耳或开启参数模型 |
 | 3 / F3 | [对象与实例](../demo/scenes/objects.tscn) | `1` / `2` 播放 A / B 脚步，`3` 换 A 的材质，`4` 调速度，`5` 开关循环，`6` 切换实例覆盖，`7` 清除覆盖，`8` 改重要性，`X` 销毁或重建 A，`T` 导出同帧脚步追踪 |
 | 4 / F4 | [动态混音](../demo/scenes/mix.tscn) | `R` 播放海浪，`Space` 触发音效，`D` 切换闪避、压缩、旁路，`P` 切换峰值或 RMS 检测，`U` 设置或清除水下参数 `Depth` |
@@ -859,6 +859,41 @@ if not AudioManager.load_hrtf_bank(path, 32768, true):
 
 Demo 另用六方向合成脉冲测试外部加载接口。安装核心的 `tools/hrtf/requirements.txt` 后可用 `python tools/make_demo_hrtf.py ../kokoro/tools/hrtf/compile_sofa.py` 重建。冒烟测试会尝试错采样率、文件及字节加载，再破坏校验和并请求不存在的文件，核对返回信号、驻留内存和关闭后的回收。其他采样率检查参数化降级及错采样率拒绝，跳过合成库成功路径。
 
+### 音乐与容器
+
+[播放场景](../demo/scenes/playback.gd)的 G 键一次提交海浪和溪流。E 键让 `MusicEnergy` 在 0–1 间变化，两条轨道用方向相反的 Blend 混合。Q 键在小节线交叉淡化 350 ms，来回切换双轨与篝火。J 键在拍点插入一次提示音。再次按 G 停止整个父实例，R 键的单轨播放器保持独立。事件定义见[音效设置](../demo/scripts/kokoro_audio_setup.gd)。
+
+```gdscript
+# 假设已注册 Layer.Surf、Layer.Creek 和 Layer.Chime。
+var actor := AudioManager.create_audio_object()
+var start := int(AudioManager.stats().sample_position) + roundi(AudioServer.get_mix_rate() * 0.2)
+var tempo := [
+    {"beat": 0, "bpm": 123, "beats_per_bar": 4},
+    {"beat": 7, "bpm": 137, "beats_per_bar": 4},
+]
+var group := AudioManager.post_music(actor, start, tempo, {
+    "at": start, "grid": "beat", "retries": 1, "role": "segment",
+    "tracks": [
+        {"event": "Layer.Surf", "parameter": "MusicEnergy", "silent_at": 1, "full_at": 0},
+        {"event": "Layer.Creek", "parameter": "MusicEnergy", "silent_at": 0, "full_at": 1},
+    ],
+})
+if not group.is_empty():
+    AudioManager.set_instance_parameter(group.parent_id, "MusicEnergy", 0.4)
+    var hit := AudioManager.schedule_music(group.parent_id, {
+        "at": start + 1, "grid": "beat", "role": "stinger",
+        "tracks": [{"event": "Layer.Chime", "gain": 0.6}],
+    })
+    print(group.children, hit)
+    # 离开时调用 AudioManager.stop_instance(group.parent_id) 或销毁 actor。
+```
+
+- `post_music(object, origin, tempo, cue)` 创建父实例，`schedule_music(parent_id, cue)` 复用时钟。两者失败时返回空字典。入队成功时返回 `parent_id`、`sync_group`、初始目标 `target_sample` 和按轨道顺序排列的 `children`，每项含 `instance` 和 `voice`。用 `instance_status` 分别查看父实例及子轨是否获准起播。
+- `origin` 和 `at` 都是绝对引擎帧。速度表从第 0 拍开始，拍索引严格递增。变速保留小节进度，每小节拍数变化时重开小节。`grid` 可取 `exact`、`beat`、`bar`。后两者取不早于 `at` 的第一个边界。已在边界时允许命中本帧。给实时渲染和预读留出提前量。
+- `role` 可取 `layer`、`segment`、`stinger`。Layer 并行叠加内容。Segment 在全组就绪时替换在播段落，可传 `crossfade_frames`。Stinger 只接受非循环事件。叠层和提示音不随段落切换停止。每条轨道的增益默认 1，范围 0–16。Blend 必须同时给出参数名和两个不同端点。Parameter 依次读取子实例、父实例、对象、事件映射、全局，缺省为 0。Selector 在提交时选片，Mix Layer 与 Snapshot 继续作用于混音。
+- 提交时申请流许可，渲染端为整组预留真实槽和预约预算，静音层也占用。切换时需要容纳新旧两组。预读未完成或已迟到时可按 `retries` 整组延到后续拍点或小节，默认 0，最多 16，`exact` 只能为 0。重试耗尽、源失败或预算不足时保留旧段落。起播后不自动拉伸素材或纠正单独变调造成的相位偏移。
+- 音乐追踪增加 `parent_id`、`sync_group` 和 `target_sample`。`requested_sample` 恒为原量化帧。`Deferred` 携带新目标以及 `NotReady` 或 `MissedStart`，`Started.sample_position` 表示实际帧。停止父实例或任一预约子轨会取消相应整组，`Cancelled` 原因为 `Stopped`。被更新段落取代的延期组原因为 `Superseded`。父实例停止后不能追加。见[冒烟用例](../demo/scripts/smoke_test.gd)。
+
 ### 结构化日志
 
 `KokoroAudioManager` 在主线程每帧最多取 32 条日志、分发 256 条追踪。默认在 Godot 控制台输出错误和警告。引擎创建前的配置失败直接使用 Godot 原生报错。引擎启动后，日志过滤与播放追踪可分别调整。
@@ -878,9 +913,9 @@ AudioManager.set_log_capture(0)
 AudioManager.set_log_filter(KokoroAudioManager.LOG_WARN)
 ```
 
-- Inspector 的 `initial_log_level`、`initial_log_categories` 决定启动时的过滤条件。运行中调用 `set_log_filter(level, categories = 127)`，非法值返回 `false`。级别从 0 到 5 依次为 Off、Error、Warn、Info、Debug、Trace。分类位值依次为 Engine 1、Device 2、Asset 4、Bank 8、Streaming 16、Mixing 32、Spatial 64。可用 `KokoroAudioManager.LOG_*` 常量组合。
+- Inspector 的 `initial_log_level`、`initial_log_categories` 决定启动时的过滤条件。运行中调用 `set_log_filter(level, categories = 255)`，非法值返回 `false`。级别从 0 到 5 依次为 Off、Error、Warn、Info、Debug、Trace。分类位值依次为 Engine 1、Device 2、Asset 4、Bank 8、Streaming 16、Mixing 32、Spatial 64、Music 128。可用 `KokoroAudioManager.LOG_*` 常量组合。
 - `log_to_console` 默认开启。脚本副本默认关闭。`set_log_capture(1..1024)` 开始新的有界捕获，传 0 释放缓冲。会话结束时丢弃副本。脚本停读不影响控制台、游戏通知或追踪录制。
-- `poll_log()` 为空时返回空字典。记录含 `session_id`、`elapsed_ms`、`level`、`category`、`code`、`name`、`resource`、`field`、可选 `clip`、`message`、`count` 和 `summary`。错误码 1003 表示命令队列满，1004 表示导出失败，3001 表示素材加载失败，4001 表示定义无效，4002 表示提交失败，5001 表示流欠载。用返回值和 `instance_status` 判断操作结果。
+- `poll_log()` 为空时返回空字典。记录含 `session_id`、`elapsed_ms`、`level`、`category`、`code`、`name`、`resource`、`field`、可选 `clip`、`message`、`count` 和 `summary`。错误码 1003 表示命令队列满，1004 表示导出失败，3001 表示素材加载失败，4001 表示定义无效，4002 表示提交失败，5001 表示流欠载，8001 表示音乐描述或提交失败。Trace 级别下，Engine 的 1006、1007 分别记录条件来源与结果和参数写入作用域，Mixing 的 6001 记录混音层变化。用返回值和 `instance_status` 判断操作结果。
 - 一秒内的同类重复错误或警告会汇总。通过 `flush_logs()` 立即结束当前窗口并处理待取日志。`validate_bank()` 将问题作为数组直接返回，包含 `diagnostic_code` 和原始索引，方便制作工具展示。
 - `diagnostic_stats()` 分别提供源环丢失、日志过滤与合并、队列溢出、聚合键满、写入竞争和 `dropped_script_logs`。日志接收端不运行时仍可查询实例终态，维护工作独立执行。
 
@@ -1024,7 +1059,7 @@ F5 的 V 在公路两端交替发车。速度 27.78 m/s，约 100 km/h，每次�
 
 | 场景 | 素材 |
 | --- | --- |
-| F1、F4、F6、F8 | Music.Loop 流式播放海浪和鸟鸣，保留 Music、MusicEnergy 接口。F1、F4、F8 随机选择两种枪声 |
+| F1、F4、F6、F8 | Music.Loop 流式播放海浪和鸟鸣，保留 Music、MusicEnergy 接口。F1、F4、F8 随机选择两种枪声。F1 另用溪流、火焰和拾取声演示段落与提示音 |
 | F2 | 循环溪流与单次拾取声，单次试听只保留最新一声 |
 | F3 | 金属与木地板脚步、火焰循环 |
 | F5 | 对讲机底噪叠加提示音、恒速合成引擎、金属脚步、枪声。汽车的变调由实时相对速度驱动 |

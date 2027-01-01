@@ -25,11 +25,20 @@
 | 0.6.1 | 核心 commit `a00072c5b940a5b6c6e934a4c9fcc4a003049048` | [v0.6.1](https://github.com/xmimu/kokoro-godot/releases/tag/v0.6.1) 修复解码、流式欠载、声部准入和滤波。适配器使用原生单槽播放器，并验证启动失败回滚和运行时内存预算。 |
 | 0.7 前置 A（开发版） | 核心 commit `d24eaf6df9a863924f5d5f142a20a82fed77c56a` | macOS arm64 Godot 4.7.2，Dummy 44.1 kHz。Demo 与 macOS 导出应用均通过八场景切换和冒烟，覆盖[选择器作用域和单次输入](GODOT.md#对象预约与混音接口) |
 | 0.7 前置 B（开发版） | 核心 commit `3b499dbde38f26e6da3010f8cc36cc7bc0f5e2ad` | macOS arm64 Godot 4.7.2，Dummy 44.1 kHz。Demo 与 macOS 导出应用均通过冒烟和八场景切换，覆盖[日志过滤和独立订阅](GODOT.md#结构化日志)、导出失败保留数据以及场景重启时的会话隔离 |
+| 0.7 音乐与容器（开发版） | 核心 commit `11a1bbabb4918766a1a4b599e2432293f977fb7c` | Godot 4.7.2、macOS arm64、Dummy 44.1 kHz。[音乐与容器复测](#07-音乐与容器复测)覆盖同步组、参数混合、段落、Stinger 和停止 |
 
-- 适配器和核心的包版本暂时保留 `0.6.1`。开发版已更新游戏输入、混音和诊断接口。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
+- 适配器和核心的包版本暂时保留 `0.6.1`。开发版已更新游戏输入、混音、诊断和音乐接口。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
 - `7e55d82` 集成时的 Windows Release DLL SHA-256 为 `960abe2535630f5a8d8ff9ad25725755ceeead057e7bc36c45b9209e84665a41`。当时已对本地 ZIP 解包复测。
 - `cefaeec` 本地联调的 Windows Release DLL SHA-256 为 `b2f92563a6914c647a3c23e6f12fb89861e92af777b5514f8cdb116cddd88aaa`。
 - `5ea9c45` 本地联调的 Windows Release DLL SHA-256 为 `fc6382bfd1e76209e7ea5045128b07c9afec1abc931695f59dda05dfda99d17f`。构建、插件和 Demo 三处一致。Debug / Release 各 3 项单测通过，严格 Clippy、rustdoc、fmt 和 Rust 1.94.1 检查通过。四次冒烟均为 44100 Hz，丢命令、丢通知和流欠载为 0。本轮未生成发布包，未跑远程 CI、macOS CoreAudio、设备长测或实测 HRIR 听评。Windows 首次导入需注意[扩展清单](GODOT.md#方式-a使用-demo-工程)。
+
+### 0.7 音乐与容器复测
+
+按[本地 Git 缓存步骤](MIGRATION.md#依赖变化)固定核心 `11a1bba`，Rust 1.98.0 离线锁定构建。适配器 Release 默认 5 项、无默认特性 4 项测试通过，格式、全特性全目标严格 Clippy 和严格 rustdoc 通过。使用 Godot 4.7.2 的临时 Demo 副本和本地 macOS Release 导出应用，扩展为 arm64。两者均用 Dummy 44.1 kHz 执行 `--smoke-test` 和 `--scene-test`。
+
+- [冒烟](../demo/scripts/smoke_test.gd)用 600 → 480 BPM 的短测试网格，在第 3 拍变速。以双轨起点为基准，提示音和新段落分别在 +4410、+18743 帧启动。对照父子实例、Voice、同步组和三个帧字段。故意暂停新段落的一轨，整组延期一次后以 NotReady 拒播，现有段落继续。停止父实例后，另两条未来轨道均收到 Stopped 并进入 Cancelled。
+- [场景切换](../demo/tests/scene_test.gd)在 F1 中通过 G 启动多轨，J 与 Q 预约后直接切场景，检查新引擎没有旧播放。覆盖八个场景及返回菜单。导出包保留音效来源和 Viking v2 T 声明，本地签名通过 `codesign --verify --deep --strict`。
+- 未发布、未公证，未跑 CoreAudio 实机听评、其他平台或长时间设备测试。远程 CI 需先能获取对应的核心 Git 对象。
 
 ### 0.7 日志与订阅复测
 

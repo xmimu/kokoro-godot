@@ -5,7 +5,7 @@ signal action(key: Key)
 
 const MENU := "res://main.tscn"
 const SCENES := [
-	{"id": "playback", "title": "流式播放", "detail": "海浪、枪声与静音", "color": Color("6ce5c5"), "tab": "播放"},
+	{"id": "playback", "title": "流式播放", "detail": "多轨混合与段落切换", "color": Color("6ce5c5"), "tab": "播放"},
 	{"id": "spatial", "title": "空间定位", "detail": "移动、双耳与 HRTF", "color": Color("82c9ff"), "tab": "空间"},
 	{"id": "objects", "title": "对象与实例", "detail": "材质、参数与追踪", "color": Color("ffa983"), "tab": "对象"},
 	{"id": "mix", "title": "动态混音", "detail": "水下、压缩与闪避", "color": Color("bdabff"), "tab": "混音"},

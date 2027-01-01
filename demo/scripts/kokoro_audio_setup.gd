@@ -24,6 +24,24 @@ func add_music(manager: KokoroAudioManager) -> AudioEvent:
 	manager.add_event(music_event)
 	return music_event
 
+# Reuse the CC0 ambience and pickup clips to make the timing easy to hear.
+func add_music_layers(manager: KokoroAudioManager) -> bool:
+	for pair in [["Surf", "music_loop"], ["Creek", "orbit"], ["Fire", "fire"], ["Chime", "pickup"]]:
+		var event := _make_event("Layer." + pair[0], ["res://audio/" + pair[1] + ".wav"],
+			"Music", pair[0] != "Chime", false, 0, PackedFloat32Array(), 0.22, 1.0, 0, false)
+		event.streaming = pair[0] == "Surf"
+		event.pitch_randomization = 0.0
+		event.volume_randomization = 0.0
+		if not manager.add_event(event):
+			return false
+	return true
+
+func music_tracks() -> Array:
+	return [
+		{"event": "Layer.Surf", "parameter": "MusicEnergy", "silent_at": 1.0, "full_at": 0.0},
+		{"event": "Layer.Creek", "parameter": "MusicEnergy", "silent_at": 0.0, "full_at": 1.0},
+	]
+
 func add_shoot(manager: KokoroAudioManager) -> void:
 	manager.add_event(_make_event(
 		"SFX.Shoot",
