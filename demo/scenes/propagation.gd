@@ -8,6 +8,11 @@ var material := 0
 var closed := false
 var hits := 0
 var loop := 0
+var motor := 0
+var travel := 1.0
+var car_rays := 0.0
+const SPEED := 27.78
+const START := 42.0
 var footsteps := 0.0
 var wet := true
 var zones := []
@@ -19,6 +24,7 @@ var last_rays := -1.0
 
 func _begin() -> void:
 	setup.add_walk(AudioManager)
+	$Station.build_road($Car)
 	if "--scene-test" in OS.get_cmdline_user_args():
 		# Enable timing while keeping the full voice count.
 		if not AudioManager.enable_adaptive_hrtf(128,128,60):
@@ -46,8 +52,8 @@ func _begin() -> void:
 	if not AudioManager.set_environments(zones):
 		push_error("Environment plan rejected")
 	AudioManager.add_limiter_effect("Master",0.92)
-	hud.configure("WASD 行走    点击画面转动视角 · Tab 释放鼠标    沿灯带找电台，身后是庭院。", {
-		KEY_R:"电台", KEY_E:"开关门", KEY_M:"门材质", KEY_SPACE:"开枪", KEY_B:"环境声"})
+	hud.configure("WASD 行走    点击画面转动视角 · Tab 释放鼠标    转身到庭院，按 V 听汽车驶过。", {
+		KEY_R:"电台", KEY_E:"开关门", KEY_M:"门材质", KEY_SPACE:"开枪", KEY_B:"环境声", KEY_V:"汽车"})
 	_set_material(0)
 
 func _set_material(index: int) -> void:
@@ -85,6 +91,13 @@ func _physics_process(delta: float) -> void:
 	if footsteps > 1.85:
 		footsteps = 0.0
 		AudioManager.play_event_at("Walk.footstep",player.position-Vector3.UP*0.7)
+	if motor:
+		$Car.position.x += travel*SPEED*delta
+		car_rays -= delta
+		if car_rays <= 0:
+			_car_occlusion()
+		if absf($Car.position.x) >= START:
+			_stop_car()
 	var door: StaticBody3D = $Station.door
 	if closed and absf(player.position.z+3.0) < 0.52 and absf(player.position.x)<1.55:
 		closed = false
@@ -108,8 +121,37 @@ func _physics_process(delta: float) -> void:
 		var apparent: Vector3 = path.get("apparent",$Source.global_position)
 		$Feed.global_position = $Source.global_position.lerp(apparent,clampf(hits/5.0,0,1)*bands.y**0.25)
 
+func _car_occlusion() -> void:
+	car_rays = 0.03
+	Rays.update(AudioManager,get_world_3d().direct_space_state,$Car.get_emitter_id(),
+		0,camera.global_position,$Car.global_position,2,0.22)
+
+func _stop_car() -> void:
+	if motor:
+		AudioManager.stop(motor)
+		AudioManager.probe_motion(0)
+	motor = 0
+	$Car.velocity = Vector3.ZERO
+	$Car.hide()
+
+func _drive() -> void:
+	travel = -travel
+	$Car.position.x = -START*travel
+	$Car.rotation.y = PI if travel<0 else 0
+	$Car.velocity = Vector3.RIGHT*SPEED*travel
+	motor = $Car.play_event("Walk.engine")
+	if motor:
+		$Car.show()
+		AudioManager.probe_motion(motor)
+		car_rays = 0.0
+	else:
+		_stop_car()
+
 func _handle(key: Key) -> void:
 	match key:
+		KEY_V:
+			if not motor:
+				_drive()
 		KEY_E: closed = not closed
 		KEY_M: _set_material((material+1)%MATERIALS.size())
 		KEY_SPACE: AudioManager.play_event_at("Walk.shoot_01",camera.global_position-camera.global_basis.z*0.45)
@@ -122,11 +164,18 @@ func _handle(key: Key) -> void:
 		KEY_B:
 			if AudioManager.set_environments([] if wet else zones):
 				wet = not wet
-		KEY_L: loop = 0
+		KEY_L:
+			loop = 0
+			_stop_car()
 
 func _summary(_stats: Dictionary) -> String:
 	var z := player.position.z
 	var area := "庭院" if z>3 else ("大厅" if z>-3 else ("走廊" if z>-9 else "电台室"))
+	if motor:
+		var motion := AudioManager.motion_sample()
+		var pitch: float = motion.get("pitch",1.0)
+		return "%s      汽车 100 km/h      %s      多普勒 ×%.3f" % [
+			area,"接近" if ($Car.position.x-player.position.x)*travel<0 else "远离",pitch]
 	return "%s      电台 %s   ·   %.1f m      %s门 %s      遮挡 %d/5      环境反射 %s" % [
 		area,"开" if loop else "关",camera.global_position.distance_to($Source.global_position),
 		MATERIALS[material],"关" if closed else "开",hits,"开" if wet else "关"]

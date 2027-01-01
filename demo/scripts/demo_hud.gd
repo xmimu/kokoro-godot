@@ -27,7 +27,7 @@ var credits: ColorRect
 var accent := MINT
 var buttons := {}
 var switching := false
-var walking := false
+var compact := false
 
 static func path(index: int) -> String:
 	return "res://scenes/%s.tscn" % SCENES[index].id if index >= 0 else MENU
@@ -43,7 +43,7 @@ func build(scene_path: String) -> void:
 	for i in SCENES.size():
 		if scene_path == path(i):
 			scene_index = i
-			walking = SCENES[i].id == "propagation"
+			compact = SCENES[i].id in ["propagation","spatial"]
 			accent = SCENES[i].color
 	if scene_index < 0:
 		_build_menu()
@@ -93,7 +93,7 @@ func _build_header() -> void:
 		if i == scene_index:
 			tab.add_theme_stylebox_override("normal", _style(accent.darkened(0.74), accent))
 			tab.add_theme_color_override("font_color", accent)
-	if walking:
+	if compact:
 		_block(self, Rect2(0, 406, 960, 86), Color("0c111ce8"))
 		status = _label(self, "", Rect2(32, 406, 896, 36), 15)
 		return
@@ -104,13 +104,13 @@ func configure(hint: String, keys: Dictionary) -> void:
 	_block(self, Rect2(0, 74, 960, 40), Color("111a29"))
 	_label(self, hint, Rect2(32, 74, 896, 40), 16, SUB)
 	keys[KEY_L] = "全部停止"
-	var columns := keys.size() if walking or keys.size() <= 5 else ceili(keys.size() / 2.0)
+	var columns := keys.size() if compact or keys.size() <= 5 else ceili(keys.size() / 2.0)
 	var width := 906.0 / columns
 	var i := 0
 	for key: Key in keys:
 		var label := "Space" if key == KEY_SPACE else OS.get_keycode_string(key)
 		var y := 407 if columns == keys.size() else 384 + 49 * (i / columns)
-		if walking:
+		if compact:
 			y = 444
 		var rect := Rect2(32 + (i % columns) * width, y, width - 10, 40)
 		var button := _button(self, label + "   " + keys[key], rect, action.emit.bind(key), 15, accent)

@@ -30,6 +30,21 @@ func _ready() -> void:
 		await get_tree().create_timer(0.15).timeout
 		var state := AudioManager.stats()
 		_check(state.binaural_voice_limit > 0 and state.total_plays > 0, "moving headphone source")
+		var orbit = get_tree().current_scene
+		_check(orbit.get_node("Listener").global_position.is_zero_approx(),"listener at orbit center")
+		_key(KEY_T)
+		await get_tree().create_timer(0.45).timeout
+		_check(orbit.track==1 and orbit.get_node("Source").position.y>0.8,"vertical arc")
+		_key(KEY_T)
+		await get_tree().create_timer(0.3).timeout
+		var point: Vector3 = orbit.get_node("Source").position
+		_check(orbit.track==2 and is_equal_approx(point.length(),3.2) and point.z > -3.15,"random sphere")
+		_key(KEY_P)
+		await get_tree().create_timer(0.1).timeout
+		_check(AudioManager.stats().active_voices==1 and AudioManager.stats().master_peak>0,"continuous spherical HRTF")
+		_check(point==orbit.get_node("Source").position,"freeze sphere")
+		_key(KEY_T)
+		_check(orbit.track==0,"restore horizontal")
 		_key(KEY_C)
 		_key(KEY_ESCAPE)
 		_check(get_tree().current_scene.scene_file_path == Hud.path(1), "close credits in place")
@@ -109,6 +124,21 @@ func _ready() -> void:
 		_key(KEY_B)
 		await _walk(KEY_S, 4.2)
 		_check(station.player.position.z > 4 and not station.wet, "return outdoors")
+		_key(KEY_R)
+		_key(KEY_V)
+		await get_tree().create_timer(0.85).timeout
+		var approach := AudioManager.motion_sample()
+		var motor_peak := await Probe.peak_over_window(get_tree(),AudioManager,"SFX",0.25)
+		await get_tree().create_timer(1.0).timeout
+		var recede := AudioManager.motion_sample()
+		print("[SCENES] car pitch=",approach.get("pitch",0)," -> ",recede.get("pitch",0)," peak=",motor_peak)
+		_check(approach.get("pitch",0)>1.04 and recede.get("pitch",2)<0.96 and motor_peak>0,"real Doppler pass")
+		await get_tree().create_timer(1.25).timeout
+		_check(station.motor==0 and not station.get_node("Car").visible,"car cleared")
+		_key(KEY_V)
+		_check(station.travel>0 and station.motor>0,"reverse traffic")
+		_key(KEY_L)
+		_check(station.motor==0,"stop traffic")
 		var state := AudioManager.stats()
 		print("[SCENES] gallery=",passage," booth=",booth," walk_z=",station.player.position.z," dropped=",state.dropped_commands)
 		_check(state.dropped_commands==0 and state.dropped_notifications==0,"walk queue")

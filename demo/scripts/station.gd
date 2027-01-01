@@ -83,7 +83,7 @@ func _ready() -> void:
 			var x: float = (6.7 + (z % 3) * 0.6) * side
 			_box(Vector3(x,1,z), Vector3(0.35,2,0.35), STEEL)
 			_box(Vector3(x,2.9,z), Vector3(1.8,2.7,1.8), Color("316459")).rotation.y = z
-	_box(Vector3(0,0.6,12), Vector3(12,1.2,0.25), STONE, true)
+	_box(Vector3(0,0.18,12), Vector3(12,0.36,0.25), STONE, true)
 	_box(Vector3(0,0,7.5),Vector3(2.8,0.04,9),STONE)
 	# Hall, narrow gallery and listening booth.
 	for row in [[0.0,6.0,4.6,ICE],[-6.0,1.55,2.9,GOLD],[-12.0,3.1,3.3,ICE]]:
@@ -154,3 +154,40 @@ func _ready() -> void:
 		_box(Vector3(3.9*side,0.98,9),Vector3(2.54,0.57,0.92),Color("44826e"))
 	_sign("ON  AIR",Vector3(0,2.47,-14.64),GOLD)
 	_sign("K O K O R O    /    0 3",Vector3(0,3.87,3.14),GOLD)
+
+func build_road(car: Node3D) -> void:
+	_box(Vector3(0,-0.08,15.5),Vector3(90,0.15,7),Color("263245"))
+	for i in range(-10,11):
+		_box(Vector3(4*i,0.01,16.6),Vector3(2,0.02,0.1),GOLD)
+	# Low roadside railing keeps the walking area clear of traffic.
+	for x in [-5.8,-3,3,5.8]:
+		_box(Vector3(x,0.23,12),Vector3(0.11,0.46,0.11),STEEL)
+	_box(Vector3(0,0.46,12),Vector3(12,0.07,0.09),STEEL)
+	_box(Vector3(0,0.40,12),Vector3(12,0.04,0.06),GOLD,false,true)
+	var red := Color("ff5e24")
+	_car_part(car,Vector3.ZERO,Vector3(4.55,0.55,1.89),red)
+	_car_part(car,Vector3(-0.21,0.51,0),Vector3(2.52,0.59,1.65),Color("15324a"))
+	_car_part(car,Vector3(-0.22,0.83,0),Vector3(2.42,0.09,1.68),red)
+	_car_part(car,Vector3(-0.24,0.52,0),Vector3(0.11,0.57,1.67),STEEL)
+	_car_part(car,Vector3(-1.97,0.37,0),Vector3(0.34,0.1,1.91),STEEL)
+	for side in [-1,1]:
+		_car_part(car,Vector3(2.28,0.08,0.65*side),Vector3(0.04,0.17,0.49),Color.WHITE,true)
+		_car_part(car,Vector3(-2.28,0.08,0.65*side),Vector3(0.04,0.17,0.49),Color.RED,true)
+		_car_part(car,Vector3(0,0.1,0.95*side),Vector3(4.5,0.1,0.02),GOLD)
+		for axle in [-1.43,1.43]:
+			for hub in [false,true]:
+				var wheel := MeshInstance3D.new()
+				var tire := CylinderMesh.new()
+				tire.top_radius = 0.19 if hub else 0.37
+				tire.bottom_radius = tire.top_radius
+				tire.height = 0.32 if hub else 0.28
+				wheel.mesh = tire
+				wheel.rotation.x = PI/2
+				wheel.position = Vector3(axle,-0.3,0.89*side)
+				var paint := StandardMaterial3D.new()
+				paint.albedo_color = Color("bac8d4") if hub else Color("121721")
+				wheel.material_override = paint
+				car.add_child(wheel)
+
+func _car_part(car: Node3D,pos: Vector3,size: Vector3,color: Color,glow := false) -> void:
+	_box(pos,size,color,false,glow).reparent(car,false)

@@ -34,3 +34,7 @@ position = Vector3(0, 1.38, -11.9)
 
 [node name="Feed" type="KokoroAudioEmitter3D" parent="."]
 position = Vector3(0, 1.38, -11.9)
+
+[node name="Car" type="KokoroAudioEmitter3D" parent="."]
+visible = false
+position = Vector3(-42, 0.67, 14.5)
