@@ -16,13 +16,13 @@ Kokoro 的 Godot 4 GDExtension 适配层已从核心仓库拆分到本仓库（`
 
 ## 依赖变化
 
-本仓库通过 Git 固定到已经验证的核心提交：
+开发版通过 Git 将两个直接依赖固定到同一个核心提交。
 
 ```toml
 [dependencies]
 godot = { version = "0.5", features = ["api-4-5"] }
-kokoro = { git = "https://github.com/xmimu/kokoro.git", rev = "a00072c5b940a5b6c6e934a4c9fcc4a003049048", default-features = false }
-kokoro-hrtf = { git = "https://github.com/xmimu/kokoro.git", rev = "a00072c5b940a5b6c6e934a4c9fcc4a003049048" }
+kokoro = { git = "https://github.com/xmimu/kokoro.git", rev = "d24eaf6df9a863924f5d5f142a20a82fed77c56a", default-features = false }
+kokoro-hrtf = { git = "https://github.com/xmimu/kokoro.git", rev = "d24eaf6df9a863924f5d5f142a20a82fed77c56a" }
 ```
 
 - 通过 `kokoro-hrtf` 解析离线编译的双耳 Bank，通过 `kokoro::engine`、`kokoro::dsp`、`kokoro::spatial`、`kokoro::types` 等公开模块访问核心 API。
@@ -68,7 +68,8 @@ pwsh -NoProfile -Command {
 
 - GDExtension 类名：`KokoroAudioManager`、`AudioEvent`、`AudioBank`、`KokoroAudioEmitter3D`、`KokoroAudioListener3D`。
 - Autoload 名：`AudioManager`。
-- 原有 GDScript API 名称不变。自 0.6.1 起，事件注册失败时 `start()` 返回 `false`，修正资源后可重试。需要同步引擎时钟时请调用 `AudioManager.audio_time_seconds()`。
+- 0.7 前置 A 统一了 Parameter、Selector 和 Mix Layer 的方法名。事件用 `selector_requirements` 和 `parameter_mappings` 保存条件与曲线。请配套更新资源、脚本和插件，示例见[对象、预约与混音接口](GODOT.md#对象预约与混音接口)。
+- 自 0.6.1 起，事件注册失败时 `start()` 返回 `false`，修正资源后可重试。需要同步引擎时钟时请调用 `AudioManager.audio_time_seconds()`。
 
 ## 从核心仓库升级的步骤
 

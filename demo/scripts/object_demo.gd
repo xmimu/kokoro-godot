@@ -35,12 +35,12 @@ func setup(
 	actor_a = manager.create_audio_object()
 	actor_b = manager.create_audio_object()
 	if actor_a > 0:
-		manager.set_object_switch(actor_a, "Surface", actor_a_surface)
-		manager.set_object_rtpc(actor_a, "Speed", actor_a_speed)
+		manager.set_object_selector(actor_a, "Surface", actor_a_surface)
+		manager.set_object_parameter(actor_a, "Speed", actor_a_speed)
 		manager.set_object_importance(actor_a, actor_a_bias)
 	if actor_b > 0:
-		manager.set_object_switch(actor_b, "Surface", ACTOR_B_SURFACE)
-		manager.set_object_rtpc(actor_b, "Speed", ACTOR_B_SPEED)
+		manager.set_object_selector(actor_b, "Surface", ACTOR_B_SURFACE)
+		manager.set_object_parameter(actor_b, "Speed", ACTOR_B_SPEED)
 		manager.set_object_importance(actor_b, ACTOR_B_BIAS)
 
 func post_footstep_a() -> void:
@@ -49,18 +49,15 @@ func post_footstep_a() -> void:
 func post_footstep_b() -> void:
 	_post_footstep(actor_b, actor_b_emitter)
 
-# Both are scheduled for the same absolute frame. Selection captures the
-# object's switch at submission, so restoring B immediately is safe.
+# Only this step uses Sand. The next submission still uses B's own surface.
 func schedule_missing_step() -> Dictionary:
 	if actor_a <= 0 or actor_b <= 0:
 		return {}
 	var stats := manager.stats()
 	var frame := int(stats.sample_position) + int(stats.sample_rate * 0.12)
-	if not manager.set_object_switch(actor_b, "Surface", "Sand"):
-		return {}
 	var a := manager.schedule_instance("SFX.Footstep", actor_a, actor_a_emitter.get_emitter_id(), frame, 0, 0)
-	var b := manager.schedule_instance("SFX.Footstep", actor_b, actor_b_emitter.get_emitter_id(), frame, 0, 0)
-	if not manager.set_object_switch(actor_b, "Surface", ACTOR_B_SURFACE) or a <= 0 or b <= 0:
+	var b := manager.schedule_instance_with_inputs("SFX.Footstep", actor_b, actor_b_emitter.get_emitter_id(), frame, 0, 0, {"Surface": "Sand"}, {})
+	if a <= 0 or b <= 0:
 		return {}
 	last_instance = b
 	return {"a": a, "b": b, "frame": frame}
@@ -69,7 +66,7 @@ func toggle_actor_a_surface() -> void:
 	if actor_a <= 0:
 		return
 	var next_surface := "Wood" if actor_a_surface == "Metal" else "Metal"
-	if manager.set_object_switch(actor_a, "Surface", next_surface):
+	if manager.set_object_selector(actor_a, "Surface", next_surface):
 		actor_a_surface = next_surface
 
 func cycle_actor_a_speed() -> void:
@@ -77,7 +74,7 @@ func cycle_actor_a_speed() -> void:
 		return
 	var next_index := (actor_a_speed_index + 1) % SPEED_STEPS.size()
 	var next_speed := float(SPEED_STEPS[next_index])
-	if manager.set_object_rtpc(actor_a, "Speed", next_speed):
+	if manager.set_object_parameter(actor_a, "Speed", next_speed):
 		actor_a_speed_index = next_index
 		actor_a_speed = next_speed
 
@@ -89,11 +86,9 @@ func toggle_actor_a_loop() -> void:
 		manager.stop_instance(actor_a_loop)
 		actor_a_loop = 0
 		return
-	var instance := manager.post_event("SFX.ActorLoop", actor_a, actor_a_emitter.get_emitter_id())
-	actor_a_loop = instance
-	last_instance = instance
-	if instance > 0 and instance_override:
-		manager.set_instance_parameter(instance, "Speed", 1.0)
+	var parameters := {"Speed": 1.0} if instance_override else {}
+	actor_a_loop = manager.post_event_with_inputs("SFX.ActorLoop", actor_a, actor_a_emitter.get_emitter_id(), {}, parameters)
+	last_instance = actor_a_loop
 
 func toggle_instance_override() -> void:
 	if actor_a <= 0:
@@ -109,8 +104,8 @@ func toggle_instance_override() -> void:
 func clear_actor_a_overrides() -> void:
 	if actor_a <= 0:
 		return
-	manager.clear_object_switch(actor_a, "Surface")
-	manager.clear_object_rtpc(actor_a, "Speed")
+	manager.clear_object_selector(actor_a, "Surface")
+	manager.clear_object_parameter(actor_a, "Speed")
 	actor_a_surface = AudioSetup.GLOBAL_SURFACE
 	actor_a_speed_index = 0
 	actor_a_speed = AudioSetup.GLOBAL_SPEED
@@ -142,8 +137,8 @@ func toggle_actor_a_object() -> void:
 	actor_a = manager.create_audio_object()
 	if actor_a <= 0:
 		return
-	manager.set_object_switch(actor_a, "Surface", actor_a_surface)
-	manager.set_object_rtpc(actor_a, "Speed", actor_a_speed)
+	manager.set_object_selector(actor_a, "Surface", actor_a_surface)
+	manager.set_object_parameter(actor_a, "Speed", actor_a_speed)
 	manager.set_object_importance(actor_a, actor_a_bias)
 
 func on_stopped() -> void:

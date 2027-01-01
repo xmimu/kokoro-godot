@@ -10,6 +10,10 @@
 - `docs/MIGRATION.md`：从核心仓库内嵌适配层迁移到本仓库的说明
 - `docs/RELEASING.md`：版本兼容、构建产物与发布流程
 
+## 当前开发版
+
+0.7 前置 A 已更新 [Parameter、Selector 与 Mix Layer](docs/GODOT.md#对象预约与混音接口)。运行本仓库的 Demo 时请用当前源码构建插件。下面的发布包与 0.6.1 对应。
+
 ## 安装插件
 
 从 [v0.6.1 发布页](https://github.com/xmimu/kokoro-godot/releases/tag/v0.6.1) 下载 `kokoro-godot-0.6.1.zip`，将其中的 `addons/kokoro/` 解压到 Godot 4.5+ 项目根目录。按[接入指南](docs/GODOT.md#3-设置-autoload)添加 `AudioManager`。插件包包含 Windows 和 Linux x86_64 动态库，以及 macOS 通用动态库。
@@ -26,7 +30,7 @@
 
 然后用 Godot 4.5+ 打开 `demo/project.godot`。
 
-适配器 0.6.1 使用 Kokoro 0.6.1，具体提交见 [Cargo.toml](Cargo.toml)。详见[变更记录](CHANGELOG.md)。本地联调见 [迁移说明](docs/MIGRATION.md#依赖变化)。
+开发版依赖的核心提交见 [Cargo.toml](Cargo.toml)。详见[变更记录](CHANGELOG.md)。本地联调见 [迁移说明](docs/MIGRATION.md#依赖变化)。
 
 ## 测试场景
 
@@ -51,7 +55,7 @@
 ## 内容预检与播放追踪
 
 - `AudioManager.validate_bank(bank)` 一次返回多条带资源、事件、Clip 索引和修复建议的诊断，保留当前注册内容。
-- 在 **F3 对象与实例** 按 **T** 预约两个角色同帧踩地。B 临时使用没有匹配素材的 `Sand`，HUD 显示 `Rejected (Conditions)`。控制台打印 `user://steps-*.jsonl` 的实际路径。按 `2` 可确认 B 已恢复原地面材质。
+- 在 **F3 对象与实例** 按 **T** 预约两个角色同帧踩地。B 临时使用没有匹配素材的 `Sand`，HUD 显示 `Rejected (Conditions)`。控制台打印 `user://steps-*.jsonl` 的实际路径。按 `2` 可确认 B 的材质未被这次预约改写。
 - `set_playback_diagnostics(true)` 打开流和路由通知。`poll_voice_event()` 与 `export_voice_trace()` 消费同一队列。[接口和限制](docs/GODOT.md#播放诊断和导出)。
 
 ## 冒烟测试

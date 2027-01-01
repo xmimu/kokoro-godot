@@ -12,7 +12,8 @@
 //!   the engine output to `AudioServer`.
 //! * `AudioEvent` — Resource describing an event (name, clips, bus, ...).
 //! * `AudioBank` — Resource grouping a list of [`AudioEvent`]s.
-//! * `KokoroBusAutomation` — Resource mapping a global RTPC to a bus property.
+//! * `KokoroSelectorRequirement` and `KokoroParameterMapping` — clip conditions and voice automation.
+//! * `KokoroBusAutomation` — Resource mapping a global parameter to a bus property.
 //! * `KokoroAudioEmitter3D` — Node3D that owns an emitter id and plays spatial events.
 //! * `KokoroAudioListener3D` — Node3D that updates the listener pose each frame.
 //! * `MiddlewareAudioStream` / `MiddlewareAudioPlayback` — internal custom
@@ -23,7 +24,9 @@ mod audio_manager;
 mod audio_stream;
 mod nodes;
 
-pub use audio_event::{AudioBank, AudioEvent, KokoroBusAutomation};
+pub use audio_event::{
+    AudioBank, AudioEvent, KokoroBusAutomation, KokoroParameterMapping, KokoroSelectorRequirement,
+};
 pub use audio_manager::KokoroAudioManager;
 pub use audio_stream::{MiddlewareAudioPlayback, MiddlewareAudioStream};
 pub use nodes::{KokoroAudioEmitter3D, KokoroAudioListener3D};

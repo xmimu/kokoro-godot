@@ -8,9 +8,10 @@ use kokoro::dsp::{AudioEffect, Biquad, Chorus, Compressor, Delay, Gain, Limiter,
 use kokoro::engine::{
     AudioObjectId, BankDiagnostic, BankUpdate, ClipDefinition, ConcurrencyMode,
     ConcurrencySettings, EngineConfig, EngineControl, EngineError, EventDefinition,
-    EventInstanceId, EventParameters, LatePolicy, LoadMode, LoopMode, PlayOptions, RealizePolicy,
-    RtpcBinding, RtpcTarget, SelectionMode, SpatialProfile, SpatialSettings, VoiceGroupBudget,
-    VoiceManagementConfig, VoicePolicy, create_engine, create_engine_with_voice_management,
+    EventInstanceId, EventParameters, LatePolicy, LoadMode, LoopMode, ParameterMapping,
+    PlayOptions, RealizePolicy, SelectionMode, SelectorRequirement, SelectorScope, SpatialProfile,
+    SpatialSettings, VoiceGroupBudget, VoiceManagementConfig, VoiceParameterTarget, VoicePolicy,
+    create_engine, create_engine_with_voice_management,
 };
 use kokoro::spatial::{AttenuationModel, SpatialConfig};
 use kokoro::types::{AudioConfig, BusId, EmitterId, VoiceHandle};
@@ -124,11 +125,8 @@ struct EventData {
     fade_out_ms: f32,
     volume_randomization: f32,
     pitch_randomization: f32,
-    clip_switch_groups: Vec<String>,
-    clip_switch_values: Vec<String>,
-    clip_state_groups: Vec<String>,
-    clip_state_values: Vec<String>,
-    rtpc_bindings: Vec<RtpcBinding>,
+    selector_requirements: Vec<Vec<SelectorRequirement>>,
+    parameter_mappings: Vec<ParameterMapping>,
     streaming: bool,
     cooldown_ms: f32,
     clip_loop_start_frames: Vec<i32>,
@@ -185,69 +183,82 @@ fn emitter_ids_reject_zero_negative_and_truncation() {
     }
 }
 
-fn read_bindings(event: &AudioEvent, issues: &mut Vec<BankDiagnostic>) -> Vec<RtpcBinding> {
-    let names = event.rtpc_parameters.as_slice();
-    let targets = event.rtpc_targets.as_slice();
-    let input_min = event.rtpc_input_min.as_slice();
-    let input_max = event.rtpc_input_max.as_slice();
-    let output_min = event.rtpc_output_min.as_slice();
-    let output_max = event.rtpc_output_max.as_slice();
-    for (field, len) in [
-        ("rtpc_options", event.rtpc_options.len()),
-        ("rtpc_targets", targets.len()),
-        ("rtpc_input_min", input_min.len()),
-        ("rtpc_input_max", input_max.len()),
-        ("rtpc_output_min", output_min.len()),
-        ("rtpc_output_max", output_max.len()),
-    ] {
-        if len != 0 && len != names.len() {
-            issues.push(issue(
-                &event.event_name.to_string(),
-                field,
-                format!("expected {} entries, got {len}", names.len()),
-                "Leave empty or align with rtpc_parameters",
-            ));
-        }
-    }
-    if let Some(index) = targets.iter().position(|t| !(0..=2).contains(t)) {
-        issues.push(issue(
-            &event.event_name.to_string(),
-            "rtpc_targets",
-            format!("unknown target at index {index}"),
-            "Use 0 (gain), 1 (pitch) or 2 (pan)",
-        ));
-    }
-    names
-        .iter()
+fn read_mappings(event: &AudioEvent, issues: &mut Vec<BankDiagnostic>) -> Vec<ParameterMapping> {
+    event
+        .parameter_mappings
+        .iter_shared()
         .enumerate()
-        .map(|(i, name)| {
-            let target = match targets.get(i) {
-                Some(1) => RtpcTarget::Pitch,
-                Some(2) => RtpcTarget::Pan,
-                _ => RtpcTarget::Gain,
-            };
-            let binding = RtpcBinding::new(
-                name.to_string(),
-                target,
-                input_min.get(i).copied().unwrap_or(0.),
-                input_max.get(i).copied().unwrap_or(1.),
-                output_min.get(i).copied().unwrap_or(0.),
-                output_max.get(i).copied().unwrap_or(1.),
-            );
-            if let Some(d) = event.rtpc_options.get(i) {
-                if let Some(b) = scene::voice_shape(&d, binding.clone()) {
-                    return b;
-                }
+        .filter_map(|(i, entry)| {
+            let mapping = entry.and_then(|m| m.bind().mapping());
+            if mapping.is_none() {
                 issues.push(issue(
                     &event.event_name.to_string(),
-                    "rtpc_options",
-                    "invalid curve options",
-                    "Check curve, mode and argument types",
+                    "parameter_mappings",
+                    format!("invalid or missing mapping at index {i}"),
+                    "Check target, curve, mode and priority",
                 ));
             }
-            binding
+            mapping
         })
         .collect()
+}
+
+// Gather before loading any clips so missing assets cannot shift condition indices.
+fn read_requirements(
+    event: &AudioEvent,
+    issues: &mut Vec<BankDiagnostic>,
+) -> Vec<Vec<SelectorRequirement>> {
+    use crate::KokoroSelectorRequirement as Condition;
+    let mut clips = vec![Vec::new(); event.clips.len()];
+    let mut indices = vec![Vec::new(); clips.len()];
+    let mut report = |index: usize, clip: Option<usize>, reason: &str| {
+        issues.push(BankDiagnostic {
+            clip,
+            asset: clip
+                .and_then(|i| event.clips.as_slice().get(i))
+                .map(ToString::to_string),
+            ..issue(
+                &event.event_name.to_string(),
+                "selector_requirements",
+                format!("selector_requirements[{index}]: {reason}"),
+                "Check clip index, selector name, value and scope",
+            )
+        });
+    };
+    for (i, entry) in event.selector_requirements.iter_shared().enumerate() {
+        let Some(entry) = entry else {
+            report(i, None, "missing condition");
+            continue;
+        };
+        let row = entry.bind();
+        let index = usize::try_from(row.clip_index).ok();
+        let Some(clip) = index.filter(|&j| j < clips.len()) else {
+            report(i, index, "invalid clip index");
+            continue;
+        };
+        let scope = match row.scope {
+            Condition::INHERITED => SelectorScope::Inherited,
+            Condition::GLOBAL_ONLY => SelectorScope::GlobalOnly,
+            _ => {
+                report(i, Some(clip), "invalid selector scope");
+                continue;
+            }
+        };
+        clips[clip].push(SelectorRequirement::new(
+            row.name.to_string(),
+            row.value.to_string(),
+            scope,
+        ));
+        indices[clip].push(i);
+    }
+    for (clip, conditions) in clips.iter_mut().enumerate() {
+        if let Err((index, reason)) = SelectorRequirement::validate_all(conditions) {
+            report(indices[clip][index], Some(clip), reason);
+            // Publication is already blocked. Avoid reporting the same error twice.
+            conditions.clear();
+        }
+    }
+    clips
 }
 
 fn issue(
@@ -294,11 +305,9 @@ fn event_field(field: &'static str) -> &'static str {
         "loop_start_frames" => "clip_loop_start_frames",
         "loop_end_frames" => "clip_loop_end_frames",
         "over_limit" => "over_limit_policy",
-        "switches" => "clip_switch_groups/clip_switch_values",
-        "states" => "clip_state_groups/clip_state_values",
-        "rtpc_bindings.parameter" => "rtpc_parameters",
-        "rtpc_bindings.input" => "rtpc_input_min/rtpc_input_max",
-        "rtpc_bindings.output" => "rtpc_output_min/rtpc_output_max",
+        "parameter_mappings.parameter"
+        | "parameter_mappings.input"
+        | "parameter_mappings.output" => "parameter_mappings",
         other => other,
     }
 }
@@ -901,32 +910,33 @@ impl KokoroAudioManager {
         }
     }
 
-    /// Sets a global RTPC (real-time parameter) value.
+    /// Sets a global parameter value.
     #[func]
-    fn set_rtpc(&self, name: GString, value: f32) -> bool {
+    fn set_parameter(&self, name: GString, value: f32) -> bool {
+        self.control.as_ref().is_some_and(|control| {
+            report(
+                "set_parameter",
+                control.set_parameter(&name.to_string(), value),
+            )
+        })
+    }
+
+    /// Set the global selector for subsequent submissions.
+    #[func]
+    fn set_selector(&self, name: GString, value: GString) -> bool {
+        self.control.as_ref().is_some_and(|c| {
+            report(
+                "set_selector",
+                c.set_selector(&name.to_string(), &value.to_string()),
+            )
+        })
+    }
+
+    #[func]
+    fn clear_selector(&self, name: GString) -> bool {
         self.control
             .as_ref()
-            .is_some_and(|control| report("set_rtpc", control.set_rtpc(&name.to_string(), value)))
-    }
-
-    /// Sets the active value of a global switch group.
-    #[func]
-    fn set_switch(&self, group: GString, switch_value: GString) {
-        if let Some(control) = &self.control
-            && let Err(err) = control.set_switch(&group.to_string(), &switch_value.to_string())
-        {
-            godot_error!("Kokoro: set_switch('{group}') failed: {err}");
-        }
-    }
-
-    /// Sets the active value of a global state group.
-    #[func]
-    fn set_state(&self, group: GString, state: GString) {
-        if let Some(control) = &self.control
-            && let Err(err) = control.set_state(&group.to_string(), &state.to_string())
-        {
-            godot_error!("Kokoro: set_state('{group}') failed: {err}");
-        }
+            .is_some_and(|c| report("clear_selector", c.clear_selector(&name.to_string())))
     }
 
     /// Allocates a new spatial emitter id.
@@ -1515,36 +1525,36 @@ impl KokoroAudioManager {
     }
 
     #[func]
-    fn push_mix_state(&self, bus: GString, db: f32, fade_ms: f32) -> i64 {
+    fn push_mix_layer(&self, bus: GString, db: f32, fade_ms: f32) -> i64 {
         let Some(c) = &self.control else {
             return 0;
         };
         let Some(id) = self.ensure_bus(&bus.to_string()) else {
             return 0;
         };
-        match c.push_mix_state(&[(id, db)], fade_ms) {
+        match c.push_mix_layer(&[(id, db)], fade_ms) {
             Ok(id) => id.0 as i64,
             Err(e) => {
-                godot_error!("Kokoro: push_mix_state: {e}");
+                godot_error!("Kokoro: push_mix_layer: {e}");
                 0
             }
         }
     }
     #[func]
-    fn set_mix_weight(&self, id: i64, weight: f32, fade_ms: f32) -> bool {
+    fn set_mix_layer_weight(&self, id: i64, weight: f32, fade_ms: f32) -> bool {
         self.control.as_ref().is_some_and(|c| {
             report(
-                "set_mix_weight",
-                c.set_mix_weight(kokoro::engine::MixStateId(id as u64), weight, fade_ms),
+                "set_mix_layer_weight",
+                c.set_mix_layer_weight(kokoro::engine::MixLayerId(id as u64), weight, fade_ms),
             )
         })
     }
     #[func]
-    fn pop_mix_state(&self, id: i64, fade_ms: f32) -> bool {
+    fn pop_mix_layer(&self, id: i64, fade_ms: f32) -> bool {
         self.control.as_ref().is_some_and(|c| {
             report(
-                "pop_mix_state",
-                c.pop_mix_state(kokoro::engine::MixStateId(id as u64), fade_ms),
+                "pop_mix_layer",
+                c.pop_mix_layer(kokoro::engine::MixLayerId(id as u64), fade_ms),
             )
         })
     }
@@ -1598,42 +1608,42 @@ impl KokoroAudioManager {
         })
     }
     #[func]
-    fn set_object_switch(&self, object: i64, group: GString, value: GString) -> bool {
+    fn set_object_selector(&self, object: i64, name: GString, value: GString) -> bool {
         self.control.as_ref().is_some_and(|c| {
             report(
-                "set_object_switch",
-                c.set_object_switch(
+                "set_object_selector",
+                c.set_object_selector(
                     AudioObjectId(object as u64),
-                    &group.to_string(),
+                    &name.to_string(),
                     &value.to_string(),
                 ),
             )
         })
     }
     #[func]
-    fn set_object_rtpc(&self, object: i64, name: GString, value: f32) -> bool {
+    fn set_object_parameter(&self, object: i64, name: GString, value: f32) -> bool {
         self.control.as_ref().is_some_and(|c| {
             report(
-                "set_object_rtpc",
-                c.set_object_rtpc(AudioObjectId(object as u64), &name.to_string(), value),
+                "set_object_parameter",
+                c.set_object_parameter(AudioObjectId(object as u64), &name.to_string(), value),
             )
         })
     }
     #[func]
-    fn clear_object_rtpc(&self, object: i64, name: GString) -> bool {
+    fn clear_object_parameter(&self, object: i64, name: GString) -> bool {
         self.control.as_ref().is_some_and(|c| {
             report(
-                "clear_object_rtpc",
-                c.clear_object_rtpc(AudioObjectId(object as u64), &name.to_string()),
+                "clear_object_parameter",
+                c.clear_object_parameter(AudioObjectId(object as u64), &name.to_string()),
             )
         })
     }
     #[func]
-    fn clear_object_switch(&self, object: i64, group: GString) -> bool {
+    fn clear_object_selector(&self, object: i64, name: GString) -> bool {
         self.control.as_ref().is_some_and(|c| {
             report(
-                "clear_object_switch",
-                c.clear_object_switch(AudioObjectId(object as u64), &group.to_string()),
+                "clear_object_selector",
+                c.clear_object_selector(AudioObjectId(object as u64), &name.to_string()),
             )
         })
     }
@@ -1663,13 +1673,34 @@ impl KokoroAudioManager {
         emitter: i64,
         #[opt(default = -1)] profile: i64,
     ) -> i64 {
-        self.submit_instance(name, object, emitter, profile, None)
+        self.submit_instance(name, object, emitter, profile, None, None)
+    }
+
+    /// Snapshot the two dictionaries without changing the object's defaults.
+    #[func]
+    fn post_event_with_inputs(
+        &self,
+        name: GString,
+        object: i64,
+        emitter: i64,
+        selectors: VarDictionary,
+        parameters: VarDictionary,
+        #[opt(default = -1)] profile: i64,
+    ) -> i64 {
+        self.submit_instance(
+            name,
+            object,
+            emitter,
+            profile,
+            None,
+            Some((selectors, parameters)),
+        )
     }
 
     /// Absolute engine frame; returns an instance ID, like post_event.
     #[expect(
         clippy::too_many_arguments,
-        reason = "Godot exposes these typed arguments to GDScript"
+        reason = "Godot exposes typed scheduling arguments"
     )]
     #[func]
     fn schedule_instance(
@@ -1682,17 +1713,42 @@ impl KokoroAudioManager {
         grid: i64,
         #[opt(default = -1)] profile: i64,
     ) -> i64 {
-        let Some(late) = u32::try_from(policy)
-            .ok()
-            .and_then(|code| LatePolicy::from_code(code, grid.max(0) as u64))
-        else {
-            godot_error!("Kokoro: invalid late policy or grid");
-            return 0;
-        };
-        let Ok(at) = u64::try_from(at_sample) else {
-            return 0;
-        };
-        self.submit_instance(name, object, emitter, profile, Some((at, late)))
+        self.submit_instance(
+            name,
+            object,
+            emitter,
+            profile,
+            Some((at_sample, policy, grid)),
+            None,
+        )
+    }
+
+    /// Clip selection happens now, even for a future start.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Godot exposes typed scheduling arguments"
+    )]
+    #[func]
+    fn schedule_instance_with_inputs(
+        &self,
+        name: GString,
+        object: i64,
+        emitter: i64,
+        at_sample: i64,
+        policy: i32,
+        grid: i64,
+        selectors: VarDictionary,
+        parameters: VarDictionary,
+        #[opt(default = -1)] profile: i64,
+    ) -> i64 {
+        self.submit_instance(
+            name,
+            object,
+            emitter,
+            profile,
+            Some((at_sample, policy, grid)),
+            Some((selectors, parameters)),
+        )
     }
 
     fn submit_instance(
@@ -1701,12 +1757,37 @@ impl KokoroAudioManager {
         object: i64,
         emitter: i64,
         profile: i64,
-        schedule: Option<(u64, LatePolicy)>,
+        schedule: Option<(i64, i32, i64)>,
+        inputs: Option<(VarDictionary, VarDictionary)>,
     ) -> i64 {
         let (Some(c), Some(options)) = (&self.control, play_options(profile)) else {
             return 0;
         };
         let mut params = EventParameters::default().with_options(options);
+        if let Some((selectors, parameters)) = inputs {
+            if selectors.len() > c.config().max_selectors
+                || parameters.len() > c.config().max_parameters
+            {
+                return 0;
+            }
+            for (key, value) in selectors.iter_shared() {
+                let (Ok(key), Ok(value)) = (key.try_to::<GString>(), value.try_to::<GString>())
+                else {
+                    return 0;
+                };
+                params.selectors.insert(key.to_string(), value.to_string());
+            }
+            for key in parameters.keys_shared() {
+                let Ok(key) = key.try_to::<GString>() else {
+                    return 0;
+                };
+                let key = key.to_string();
+                let Some(value) = scene::number(&parameters, &key) else {
+                    return 0;
+                };
+                params.parameters.insert(key, value);
+            }
+        }
         if emitter != 0 {
             let Some(id) = checked_emitter_id(emitter) else {
                 godot_error!("Kokoro: invalid emitter id: {emitter}");
@@ -1716,7 +1797,19 @@ impl KokoroAudioManager {
         }
         let actor = AudioObjectId(object as u64);
         let result = match schedule {
-            Some((at, late)) => c.schedule_instance(&name.to_string(), actor, params, at, late),
+            Some((at, policy, grid)) => {
+                let Some(late) = u32::try_from(policy)
+                    .ok()
+                    .and_then(|code| LatePolicy::from_code(code, grid.max(0) as u64))
+                else {
+                    godot_error!("Kokoro: invalid late policy or grid");
+                    return 0;
+                };
+                let Ok(at) = u64::try_from(at) else {
+                    return 0;
+                };
+                c.schedule_instance(&name.to_string(), actor, params, at, late)
+            }
             None => c.post_event(&name.to_string(), actor, params),
         };
         match result {
@@ -1994,7 +2087,7 @@ impl KokoroAudioManager {
         indices: &mut Vec<usize>,
         issues: &mut Vec<BankDiagnostic>,
     ) -> EventDefinition {
-        let data = {
+        let mut data = {
             let event = event.bind();
             EventData {
                 name: event.event_name.to_string(),
@@ -2034,31 +2127,8 @@ impl KokoroAudioManager {
                 fade_out_ms: event.fade_out_ms,
                 volume_randomization: event.volume_randomization,
                 pitch_randomization: event.pitch_randomization,
-                clip_switch_groups: event
-                    .clip_switch_groups
-                    .as_slice()
-                    .iter()
-                    .map(|value| value.to_string())
-                    .collect(),
-                clip_switch_values: event
-                    .clip_switch_values
-                    .as_slice()
-                    .iter()
-                    .map(|value| value.to_string())
-                    .collect(),
-                clip_state_groups: event
-                    .clip_state_groups
-                    .as_slice()
-                    .iter()
-                    .map(|value| value.to_string())
-                    .collect(),
-                clip_state_values: event
-                    .clip_state_values
-                    .as_slice()
-                    .iter()
-                    .map(|value| value.to_string())
-                    .collect(),
-                rtpc_bindings: read_bindings(&event, issues),
+                selector_requirements: read_requirements(&event, issues),
+                parameter_mappings: read_mappings(&event, issues),
                 streaming: event.streaming,
                 cooldown_ms: event.cooldown_ms,
                 clip_loop_start_frames: event.clip_loop_start_frames.as_slice().to_vec(),
@@ -2076,10 +2146,6 @@ impl KokoroAudioManager {
             ("clip_weights", data.weights.len()),
             ("clip_loop_start_frames", data.clip_loop_start_frames.len()),
             ("clip_loop_end_frames", data.clip_loop_end_frames.len()),
-            ("clip_switch_groups", data.clip_switch_groups.len()),
-            ("clip_switch_values", data.clip_switch_values.len()),
-            ("clip_state_groups", data.clip_state_groups.len()),
-            ("clip_state_values", data.clip_state_values.len()),
         ] {
             if len != 0 && len != n {
                 issues.push(issue(
@@ -2122,28 +2188,6 @@ impl KokoroAudioManager {
                 asset: Some(path.clone()),
                 ..issue(&data.name, field, reason, fix)
             };
-            for (field, groups, values) in [
-                (
-                    "clip_switch_values",
-                    &data.clip_switch_groups,
-                    &data.clip_switch_values,
-                ),
-                (
-                    "clip_state_values",
-                    &data.clip_state_groups,
-                    &data.clip_state_values,
-                ),
-            ] {
-                let group = groups.get(index);
-                let value = values.get(index);
-                if group.map(String::is_empty) != value.map(String::is_empty) {
-                    issues.push(clip_issue(
-                        field,
-                        "incomplete condition".into(),
-                        "Provide both group and value or leave both empty",
-                    ));
-                }
-            }
             if data
                 .clip_loop_start_frames
                 .get(index)
@@ -2210,22 +2254,7 @@ impl KokoroAudioManager {
             };
             let mut clip = ClipDefinition::new(asset);
             clip.weight = data.weights.get(index).copied().unwrap_or(1.0);
-            if let (Some(group), Some(value)) = (
-                data.clip_switch_groups.get(index),
-                data.clip_switch_values.get(index),
-            ) && !group.is_empty()
-                && !value.is_empty()
-            {
-                clip = clip.with_switch(group.clone(), value.clone());
-            }
-            if let (Some(group), Some(value)) = (
-                data.clip_state_groups.get(index),
-                data.clip_state_values.get(index),
-            ) && !group.is_empty()
-                && !value.is_empty()
-            {
-                clip = clip.with_state(group.clone(), value.clone());
-            }
+            clip.selector_requirements = std::mem::take(&mut data.selector_requirements[index]);
             let loop_start = data
                 .clip_loop_start_frames
                 .get(index)
@@ -2258,7 +2287,7 @@ impl KokoroAudioManager {
             ));
         }
         definition.clips = clips;
-        definition.rtpc_bindings = data.rtpc_bindings;
+        definition.parameter_mappings = data.parameter_mappings;
         definition.volume = data.volume;
         definition.pitch = data.pitch;
         definition.loop_mode = if data.looping {

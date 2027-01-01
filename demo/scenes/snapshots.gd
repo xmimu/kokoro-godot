@@ -32,20 +32,20 @@ func _handle(key: Key) -> void:
 		KEY_SPACE: AudioManager.play_event("SFX.Shoot")
 		KEY_A:
 			if combat:
-				AudioManager.pop_mix_state(combat, 800.0)
+				AudioManager.pop_mix_layer(combat, 800.0)
 				combat = 0
 			else:
 				combat = AudioManager.push_snapshot("combat", 1, weight, 500.0)
 		KEY_P:
 			if pause_mix:
-				AudioManager.pop_mix_state(pause_mix, 300.0)
+				AudioManager.pop_mix_layer(pause_mix, 300.0)
 				pause_mix = 0
 			else:
 				pause_mix = AudioManager.push_snapshot("pause", 2, 1.0, 200.0)
 		KEY_W:
 			weight = 0.5 if weight == 1.0 else 1.0
 			if combat:
-				AudioManager.set_mix_weight(combat, weight, 250.0)
+				AudioManager.set_mix_layer_weight(combat, weight, 250.0)
 		KEY_V:
 			player = 0.35 if player == 1.0 else 1.0
 			AudioManager.set_user_volume("Music", player)

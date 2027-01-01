@@ -18,9 +18,8 @@ func run(
 	if not _check_bank(manager) or not manager.set_playback_diagnostics(true):
 		print("[SMOKE] FAIL: bank diagnostics or diagnostic switch")
 		return false
-	manager.set_rtpc("MusicEnergy", 0.75)
-	manager.set_switch("Surface", "Metal")
-	manager.set_state("Combat", "Idle")
+	manager.set_parameter("MusicEnergy", 0.75)
+	manager.set_selector("Surface", "Metal")
 	manager.save_snapshot("Smoke")
 	manager.apply_snapshot("Smoke")
 	manager.remove_snapshot("Smoke")
@@ -148,15 +147,15 @@ func run(
 	if not voice_fx_ok or not seek_ok:
 		print("[SMOKE] FAIL: voice effect or seek failed")
 		ok = false
-	var layer := manager.push_mix_state("SFX", -6.0, 5.0)
+	var layer := manager.push_mix_layer("SFX", -6.0, 5.0)
 	var actor := manager.create_audio_object()
 	var other_actor := manager.create_audio_object()
 	if layer == 0 or actor == 0 or other_actor == 0:
-		print("[SMOKE] FAIL: object or mix state creation failed")
+		print("[SMOKE] FAIL: object or mix layer creation failed")
 		ok = false
-	if not manager.set_object_switch(actor, "Surface", "Metal") or not manager.set_object_switch(other_actor, "Surface", "Wood"):
+	if not manager.set_object_selector(actor, "Surface", "Metal") or not manager.set_object_selector(other_actor, "Surface", "Wood"):
 		ok = false
-	if not manager.set_object_rtpc(actor, "Speed", 0.75) or not manager.set_object_rtpc(other_actor, "Speed", 0.35):
+	if not manager.set_object_parameter(actor, "Speed", 0.75) or not manager.set_object_parameter(other_actor, "Speed", 0.35):
 		ok = false
 	if not manager.set_object_importance(actor, 40) or not manager.set_object_importance(other_actor, -20):
 		ok = false
@@ -173,7 +172,7 @@ func run(
 	if scoped_voice <= 0:
 		print("[SMOKE] FAIL: missing scoped voice notification")
 		ok = false
-	if not manager.clear_object_switch(other_actor, "Surface") or not manager.clear_object_rtpc(other_actor, "Speed"):
+	if not manager.clear_object_selector(other_actor, "Surface") or not manager.clear_object_parameter(other_actor, "Speed"):
 		ok = false
 	if manager.instance_status(instance).get("state", "") == "":
 		print("[SMOKE] FAIL: missing instance status")
@@ -215,7 +214,10 @@ func run(
 	if destroy_instance == 0 or manager.instance_status(destroy_instance).get("state") != "Finished":
 		print("[SMOKE] FAIL: destroying object did not finish its instances")
 		ok = false
-	if not manager.destroy_audio_object(actor) or not manager.pop_mix_state(layer, 5.0):
+	if not manager.destroy_audio_object(actor) or not manager.pop_mix_layer(layer, 5.0):
+		ok = false
+	if not await _check_selectors(tree, manager):
+		print("[SMOKE] FAIL: selector resolution and submission inputs")
 		ok = false
 	if not await _check_trace(scene, manager):
 		print("[SMOKE] FAIL: footstep trace or JSONL export")
@@ -247,6 +249,12 @@ func _check_bank(manager: KokoroAudioManager) -> bool:
 	step.spatial_profile = 256
 	step.clip_loop_end_frames = PackedInt32Array([0, 999999])
 	step.clip_weights = PackedFloat32Array([1.0])
+	for value in ["Wood", "Metal"]:
+		var condition := KokoroSelectorRequirement.new()
+		condition.clip_index = 1
+		condition.name = "Surface"
+		condition.value = value
+		step.selector_requirements.append(condition)
 	bank.events.append(step)
 	bank.events.append(null)
 	var issues := manager.validate_bank(bank)
@@ -256,10 +264,13 @@ func _check_bank(manager: KokoroAudioManager) -> bool:
 			return false
 		fields[row.field] = row
 	print("[SMOKE] bank fields: ", fields.keys())
-	for field in ["events", "clip_weights", "clips", "clip_loop_end_frames", "max_instances", "spatial_profile"]:
+	for field in ["events", "clip_weights", "clips", "selector_requirements", "clip_loop_end_frames", "max_instances", "spatial_profile"]:
 		if not fields.has(field):
 			return false
 	if fields.events.event_index != 1 or fields.max_instances.severity != "warning":
+		return false
+	var conflict: Dictionary = fields.selector_requirements
+	if conflict.clip != 1 or conflict.asset != step.clips[1] or not conflict.reason.contains("selector_requirements[1]"):
 		return false
 	var region: Dictionary = fields.clip_loop_end_frames
 	if region.clip != 1 or region.asset != step.clips[1] or region.event != step.event_name:
@@ -280,6 +291,48 @@ func _check_bank(manager: KokoroAudioManager) -> bool:
 	stream.clip_loop_end_frames = PackedInt32Array([2147483647])
 	var invalid := manager.validate_bank(bank)
 	return invalid.size() == 1 and invalid[0].field == "clip_loop_end_frames"
+
+func _check_selectors(tree: SceneTree, manager: KokoroAudioManager) -> bool:
+	var step := AudioEvent.new()
+	step.event_name = "SFX.SelectorProbe"
+	step.clips = PackedStringArray(["res://audio/footstep.wav"])
+	step.bus = "SelectorProbe"
+	step.looping = true
+	step.clip_loop_end_frames = PackedInt32Array([512])
+	var surface := KokoroSelectorRequirement.new()
+	surface.name = "Surface"
+	surface.value = "Wood"
+	var gameplay := KokoroSelectorRequirement.new()
+	gameplay.name = "Gameplay"
+	gameplay.value = "Combat"
+	gameplay.scope = KokoroSelectorRequirement.GLOBAL_ONLY
+	step.selector_requirements = [surface, gameplay]
+	var gain := KokoroParameterMapping.new()
+	gain.parameter = "ProbeGain"
+	step.parameter_mappings = [gain]
+	if not manager.add_event(step) or not manager.set_selector("Gameplay", "Combat"):
+		return false
+	var actor := manager.create_audio_object()
+	if not manager.set_object_selector(actor, "Surface", "Stone") or not manager.set_object_selector(actor, "Gameplay", "Idle"):
+		return false
+	var local := {"Surface": "Wood", "Gameplay": "Idle"}
+	var frame := int(manager.stats().sample_position) + 4096
+	var scheduled := manager.schedule_instance_with_inputs(step.event_name, actor, 0, frame, 0, 0, local, {"ProbeGain": 0})
+	var mismatch := manager.post_event(step.event_name, actor, 0)
+	var immediate := manager.post_event_with_inputs(step.event_name, actor, 0, local, {"ProbeGain": 0.0})
+	if not manager.clear_selector("Gameplay"):
+		return false
+	local.Gameplay = "Combat"
+	var missing := manager.post_event_with_inputs(step.event_name, actor, 0, local, {})
+	await tree.create_timer(0.3).timeout
+	var ok: bool = manager.instance_status(mismatch).get("reason") == "Conditions" and manager.instance_status(missing).get("reason") == "Conditions"
+	for id in [immediate, scheduled]:
+		ok = ok and manager.instance_status(id).get("state") == "Playing"
+	ok = ok and manager.bus_meter(step.bus).get("peak", -1.0) == 0.0
+	ok = ok and manager.clear_instance_parameter(scheduled, "ProbeGain")
+	var restored := await peak_over_window(tree, manager, step.bus)
+	print("[SMOKE] selector scopes and local inputs: ", ok, " restored peak=", restored)
+	return manager.destroy_audio_object(actor) and ok and restored > 0.0
 
 func _check_trace(scene: Node, manager: KokoroAudioManager) -> bool:
 	var demo = scene.object_demo
@@ -381,7 +434,7 @@ func _check_profiles_and_fader(tree: SceneTree, manager: KokoroAudioManager) -> 
 	gate.steps = 65538
 	gate.mode = KokoroBusAutomation.MULTIPLY
 	gate.smoothing_ms = 0
-	if manager.bind_bus_rtpc(gate):
+	if manager.bind_bus_parameter(gate):
 		return false
 	gate.steps = 2
 	var offset := KokoroBusAutomation.new()
@@ -392,29 +445,29 @@ func _check_profiles_and_fader(tree: SceneTree, manager: KokoroAudioManager) -> 
 	offset.mode = KokoroBusAutomation.ADD
 	offset.exponent = 0
 	var mappings: Array[KokoroBusAutomation] = [gate, offset]
-	if not manager.set_rtpc("Gate", 0.25) or not manager.set_rtpc("Offset", 0.5):
+	if not manager.set_parameter("Gate", 0.25) or not manager.set_parameter("Offset", 0.5):
 		return false
 	# Invalid second curve must leave the first mapping unapplied.
-	if manager.bind_bus_rtpcs(mappings):
+	if manager.bind_bus_parameters(mappings):
 		return false
 	var unchanged := await peak_over_window(tree, manager, event.bus)
 	if not is_equal_approx(unchanged, pan):
 		print("[SMOKE] failed batch pan=", pan, " after=", unchanged)
 		return false
 	offset.exponent = 2
-	if not manager.bind_bus_rtpcs(mappings):
+	if not manager.bind_bus_parameters(mappings):
 		return false
 	var muted := await peak_over_window(tree, manager, event.bus)
-	if muted != 0 or not manager.clear_rtpc("Gate"):
+	if muted != 0 or not manager.clear_parameter("Gate"):
 		print("[SMOKE] fader gate peak=", muted)
 		return false
 	var restored := await peak_over_window(tree, manager, event.bus)
 	print("[SMOKE] profiles measured=", measured, " pan=", pan, " auto=", automatic,
 		" fader=", muted, " restored=", restored)
 	# Clearing the zero multiplier leaves the 0.5² additive term.
-	if not is_equal_approx(restored, pan * 1.25) or not manager.clear_rtpc("Offset"):
+	if not is_equal_approx(restored, pan * 1.25) or not manager.clear_parameter("Offset"):
 		return false
-	if not manager.unbind_bus_rtpc(gate) or not manager.unbind_bus_rtpc(offset):
+	if not manager.unbind_bus_parameter(gate) or not manager.unbind_bus_parameter(offset):
 		return false
 	return manager.try_stop(voice) and manager.enable_hrtf(false)
 
@@ -461,9 +514,9 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	q.parameter = "Depth"
 	q.target = KokoroBusAutomation.FILTER_Q
 	q.output_range = Vector2(0.7, 1.1)
-	if not manager.bind_bus_rtpc(send) or not manager.bind_bus_rtpc(q):
+	if not manager.bind_bus_parameter(send) or not manager.bind_bus_parameter(q):
 		return false
-	manager.set_rtpc("Depth", 1.0)
+	manager.set_parameter("Depth", 1.0)
 	var zone := {"center":Vector3.ZERO, "inner_radius":3, "outer_radius":5, "send":0.5}
 	if not manager.set_reverb_zones("Room", [zone]):
 		return false
@@ -502,14 +555,14 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	ok = after_switch > 0.0 and ok
 	ok = await _check_hrtf_bank(scene.get_tree(), manager, parametric_bytes) and ok
 	ok = manager.set_bus_effect_bypass("Room", 0, true, 5.0) and ok
-	ok = manager.clear_rtpc("Depth") and ok
+	ok = manager.clear_parameter("Depth") and ok
 	var cleared := await _check_silent_return(scene.get_tree(), manager)
 	ok = cleared == 0.0 and ok
 	ok = manager.stop_instance(instance) and ok
 	manager.destroy_emitter(id)
 	scene.camera_listener.set_active(true)
-	ok = manager.unbind_bus_rtpc(send) and ok
-	ok = manager.unbind_bus_rtpc(q) and ok
+	ok = manager.unbind_bus_parameter(send) and ok
+	ok = manager.unbind_bus_parameter(q) and ok
 	ok = manager.replace_bus_sends(routes) and ok
 	ok = manager.set_reverb_zones("Room", []) and ok
 	ok = manager.set_bus_latency_compensation("ProbeGroup", 0) and ok

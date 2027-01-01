@@ -19,9 +19,9 @@ func _handle(key: Key) -> void:
 		KEY_SPACE:
 			AudioManager.play_event("SFX.Shoot")
 		KEY_U:
-			if underwater and AudioManager.clear_rtpc("Depth"):
+			if underwater and AudioManager.clear_parameter("Depth"):
 				underwater = false
-			elif not underwater and AudioManager.set_rtpc("Depth", 1.0):
+			elif not underwater and AudioManager.set_parameter("Depth", 1.0):
 				underwater = true
 		KEY_D: _change_mode((mode + 1) % MODES.size(), rms)
 		KEY_P: _change_mode(mode, not rms)

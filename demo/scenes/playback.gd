@@ -17,7 +17,7 @@ func _tick(delta: float) -> void:
 	if automatic:
 		phase += delta
 		energy = 0.5 + 0.5 * sin(phase)
-		AudioManager.set_rtpc("MusicEnergy", energy)
+		AudioManager.set_parameter("MusicEnergy", energy)
 
 func _handle(key: Key) -> void:
 	super(key)

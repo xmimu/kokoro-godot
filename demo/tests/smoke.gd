@@ -21,4 +21,4 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	orbit_time += delta
 	$Source.position = Vector3(cos(orbit_time) * 4.0, 0.9, sin(orbit_time) * 4.0)
-	AudioManager.set_rtpc("MusicEnergy", 0.5 + 0.5 * sin(orbit_time))
+	AudioManager.set_parameter("MusicEnergy", 0.5 + 0.5 * sin(orbit_time))

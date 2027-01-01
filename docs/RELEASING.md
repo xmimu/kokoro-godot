@@ -2,7 +2,7 @@
 
 ## 版本兼容
 
-下表中带有功能名的 0.5.x 和 0.6.x 编号是开发里程碑。正式版本见表末的发布链接。
+下表中带有功能名的 0.5.x 和 0.6.x 编号是开发里程碑。已发布版本在表中列出发布链接。
 
 | 本仓库版本 | 核心 `kokoro` 版本 | Godot |
 | --- | --- | --- |
@@ -23,8 +23,9 @@
 | 0.6 四监听者与 HRTF | 核心 commit `a7d6da9572f748592da0c2186f58d379d41bfbf1` | [四监听者与批量暂停复测](#四监听者与批量暂停复测) |
 | 0.6.0 | 核心 commit `ebab824c65fe991cd07d677ee4890a15178d2026` | [v0.6.0](https://github.com/xmimu/kokoro-godot/releases/tag/v0.6.0) 包含 0.5 混音和 0.6 空间音频。耳机盲听和低性能设备长测仍待完成。 |
 | 0.6.1 | 核心 commit `a00072c5b940a5b6c6e934a4c9fcc4a003049048` | [v0.6.1](https://github.com/xmimu/kokoro-godot/releases/tag/v0.6.1) 修复解码、流式欠载、声部准入和滤波。适配器使用原生单槽播放器，并验证启动失败回滚和运行时内存预算。 |
+| 0.7 前置 A（开发版） | 核心 commit `d24eaf6df9a863924f5d5f142a20a82fed77c56a` | macOS arm64 Godot 4.7.2，Dummy 44.1 kHz。Demo 与 macOS 导出应用均通过八场景切换和冒烟，覆盖[选择器作用域和单次输入](GODOT.md#对象预约与混音接口) |
 
-- 适配器与核心版本均为 `0.6.1`。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
+- 适配器和核心的包版本暂时保留 `0.6.1`。开发版已更新游戏输入与混音接口。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
 - `7e55d82` 集成时的 Windows Release DLL SHA-256 为 `960abe2535630f5a8d8ff9ad25725755ceeead057e7bc36c45b9209e84665a41`。当时已对本地 ZIP 解包复测。
 - `cefaeec` 本地联调的 Windows Release DLL SHA-256 为 `b2f92563a6914c647a3c23e6f12fb89861e92af777b5514f8cdb116cddd88aaa`。
 - `5ea9c45` 本地联调的 Windows Release DLL SHA-256 为 `fc6382bfd1e76209e7ea5045128b07c9afec1abc931695f59dda05dfda99d17f`。构建、插件和 Demo 三处一致。Debug / Release 各 3 项单测通过，严格 Clippy、rustdoc、fmt 和 Rust 1.94.1 检查通过。四次冒烟均为 44100 Hz，丢命令、丢通知和流欠载为 0。本轮未生成发布包，未跑远程 CI、macOS CoreAudio、设备长测或实测 HRIR 听评。Windows 首次导入需注意[扩展清单](GODOT.md#方式-a使用-demo-工程)。

@@ -1,5 +1,11 @@
 # Kokoro Godot 变更记录
 
+## 未发布 · 0.7 前置 A
+
+- 全局、对象与实例使用 Parameter，选片条件统一为 Selector。通过 `KokoroSelectorRequirement` 和 `KokoroParameterMapping` 资源编辑复合条件与参数曲线。
+- 新增 `post_event_with_inputs` 和 `schedule_instance_with_inputs`，单次覆盖不改写对象。混音层接口统一为 `push_mix_layer`、`set_mix_layer_weight`、`pop_mix_layer`。
+- 资源字段和方法名有变更。请同步使用开发版动态库、脚本和资源，详见[集成指南](docs/GODOT.md#对象预约与混音接口)。
+
 ## 0.6.1（2027-01-01）
 
 本版同步升级到 [Kokoro 0.6.1](https://github.com/xmimu/kokoro/releases/tag/v0.6.1)，修复解码、流式欠载、声部准入和滤波问题。升级时请整体替换 `addons/kokoro/`。

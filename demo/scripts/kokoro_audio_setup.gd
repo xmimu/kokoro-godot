@@ -20,7 +20,7 @@ func add_music(manager: KokoroAudioManager) -> AudioEvent:
 	music_event.streaming = true
 	music_event.volume_randomization = 0.0
 	music_event.pitch_randomization = 0.0
-	_add_rtpc(music_event, "MusicEnergy", 0, 0.0, 1.0, 0.35, 1.0)
+	_add_parameter(music_event, "MusicEnergy", 0, 0.0, 1.0, 0.35, 1.0)
 	manager.add_event(music_event)
 	return music_event
 
@@ -35,9 +35,13 @@ func add_actors(manager: KokoroAudioManager) -> void:
 		"SFX.Footstep",
 		["res://audio/footstep.wav", "res://audio/wood.wav"],
 		"SFX", false, true, 0, PackedFloat32Array(), 0.8, 1.0, 0, false)
-	footstep_event.clip_switch_groups = PackedStringArray(["Surface", "Surface"])
-	footstep_event.clip_switch_values = PackedStringArray(["Metal", "Wood"])
-	_add_rtpc(footstep_event, "Speed", 0, 0.0, 1.0, 0.2, 1.0)
+	for index in 2:
+		var condition := KokoroSelectorRequirement.new()
+		condition.clip_index = index
+		condition.name = "Surface"
+		condition.value = "Metal" if index == 0 else "Wood"
+		footstep_event.selector_requirements.append(condition)
+	_add_parameter(footstep_event, "Speed", 0, 0.0, 1.0, 0.2, 1.0)
 	manager.add_event(footstep_event)
 	var actor_loop_event := _make_event(
 		"SFX.ActorLoop",
@@ -47,11 +51,12 @@ func add_actors(manager: KokoroAudioManager) -> void:
 	actor_loop_event.fade_out_ms = 120.0
 	actor_loop_event.volume_randomization = 0.0
 	actor_loop_event.pitch_randomization = 0.0
-	_add_rtpc(actor_loop_event, "Speed", 1, 0.0, 1.0, 0.75, 1.25)
-	actor_loop_event.rtpc_options = [{"curve": 2, "smoothing_ms": 30.0}]
+	_add_parameter(actor_loop_event, "Speed", 1, 0.0, 1.0, 0.75, 1.25)
+	actor_loop_event.parameter_mappings[0].curve = KokoroBusAutomation.LOGARITHMIC
+	actor_loop_event.parameter_mappings[0].smoothing_ms = 30.0
 	manager.add_event(actor_loop_event)
-	manager.set_switch("Surface", GLOBAL_SURFACE)
-	manager.set_rtpc("Speed", GLOBAL_SPEED)
+	manager.set_selector("Surface", GLOBAL_SURFACE)
+	manager.set_parameter("Speed", GLOBAL_SPEED)
 	manager.set_parameters(0, "SFX.ActorLoop", {"Speed": GLOBAL_SPEED})
 
 func add_spatial(manager: KokoroAudioManager) -> void:
@@ -112,7 +117,7 @@ func configure_mix(manager: KokoroAudioManager) -> void:
 		preload("res://automation/water_send.tres"),
 		preload("res://automation/water_volume.tres"),
 	]
-	if not manager.bind_bus_rtpcs(underwater):
+	if not manager.bind_bus_parameters(underwater):
 		push_error("Could not bind the underwater bus automation")
 	manager.add_delay_effect("Music", 160.0, 0.2, 0.12)
 	manager.add_chorus_effect("Music", 0.4, 3.0, 14.0, 0.2)
@@ -154,7 +159,7 @@ func _make_event(
 	event.pitch_randomization = 1.5
 	return event
 
-func _add_rtpc(
+func _add_parameter(
 	event: AudioEvent,
 	parameter: String,
 	target: int,
@@ -163,21 +168,9 @@ func _add_rtpc(
 	output_min: float,
 	output_max: float
 ) -> void:
-	var parameters := event.rtpc_parameters
-	parameters.append(parameter)
-	event.rtpc_parameters = parameters
-	var targets := event.rtpc_targets
-	targets.append(target)
-	event.rtpc_targets = targets
-	var input_mins := event.rtpc_input_min
-	input_mins.append(input_min)
-	event.rtpc_input_min = input_mins
-	var input_maxs := event.rtpc_input_max
-	input_maxs.append(input_max)
-	event.rtpc_input_max = input_maxs
-	var output_mins := event.rtpc_output_min
-	output_mins.append(output_min)
-	event.rtpc_output_min = output_mins
-	var output_maxs := event.rtpc_output_max
-	output_maxs.append(output_max)
-	event.rtpc_output_max = output_maxs
+	var mapping := KokoroParameterMapping.new()
+	mapping.parameter = parameter
+	mapping.target = target
+	mapping.input_range = Vector2(input_min, input_max)
+	mapping.output_range = Vector2(output_min, output_max)
+	event.parameter_mappings.append(mapping)

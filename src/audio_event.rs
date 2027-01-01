@@ -103,49 +103,12 @@ pub struct AudioEvent {
     #[export]
     #[init(val = PackedInt32Array::default())]
     pub clip_loop_end_frames: PackedInt32Array,
-    /// Per-clip switch group names (aligned with `clips`; empty = no condition).
+    /// All conditions for the same clip must match at submission.
     #[export]
-    #[init(val = PackedStringArray::default())]
-    pub clip_switch_groups: PackedStringArray,
-    /// Per-clip switch values (aligned with `clips`).
+    pub selector_requirements: Array<Option<Gd<KokoroSelectorRequirement>>>,
+    /// Continuous controls applied to each voice of this event.
     #[export]
-    #[init(val = PackedStringArray::default())]
-    pub clip_switch_values: PackedStringArray,
-    /// Per-clip state group names (aligned with `clips`; empty = no condition).
-    #[export]
-    #[init(val = PackedStringArray::default())]
-    pub clip_state_groups: PackedStringArray,
-    /// Per-clip state values (aligned with `clips`).
-    #[export]
-    #[init(val = PackedStringArray::default())]
-    pub clip_state_values: PackedStringArray,
-    /// RTPC parameter names (parallel arrays with the following RTPC fields).
-    #[export]
-    #[init(val = PackedStringArray::default())]
-    pub rtpc_parameters: PackedStringArray,
-    /// RTPC targets: 0 = gain, 1 = pitch, 2 = pan.
-    #[export]
-    #[init(val = PackedInt32Array::default())]
-    pub rtpc_targets: PackedInt32Array,
-    /// Lower bound of each RTPC input range.
-    #[export]
-    #[init(val = PackedFloat32Array::default())]
-    pub rtpc_input_min: PackedFloat32Array,
-    /// Upper bound of each RTPC input range.
-    #[export]
-    #[init(val = PackedFloat32Array::default())]
-    pub rtpc_input_max: PackedFloat32Array,
-    /// Output value at the lower input bound.
-    #[export]
-    #[init(val = PackedFloat32Array::default())]
-    pub rtpc_output_min: PackedFloat32Array,
-    /// Output value at the upper input bound.
-    #[export]
-    #[init(val = PackedFloat32Array::default())]
-    pub rtpc_output_max: PackedFloat32Array,
-    /// Optional per-binding curve, mode, priority and smoothing options.
-    #[export]
-    pub rtpc_options: Array<VarDictionary>,
+    pub parameter_mappings: Array<Option<Gd<KokoroParameterMapping>>>,
     /// Optional Voice Management group id (`-1` = no group).
     #[export]
     #[init(val = -1)]
@@ -194,12 +157,83 @@ pub struct AudioBank {
     pub events: Array<Option<Gd<AudioEvent>>>,
 }
 
-/// A reusable mapping from a global RTPC to a bus fader, filter or send.
+/// One condition on a zero-based AudioEvent clip index.
+#[derive(GodotClass)]
+#[class(base=Resource, init)]
+pub struct KokoroSelectorRequirement {
+    base: Base<Resource>,
+    #[export]
+    pub clip_index: i64,
+    #[export]
+    pub name: GString,
+    #[export]
+    pub value: GString,
+    /// Inherited uses submission, object, then global. GlobalOnly ignores both overrides.
+    #[export(enum = (Inherited, GlobalOnly))]
+    pub scope: i64,
+}
+
+#[godot_api]
+impl KokoroSelectorRequirement {
+    #[constant]
+    pub const INHERITED: i64 = 0;
+    #[constant]
+    pub const GLOBAL_ONLY: i64 = 1;
+}
+
+/// A continuous parameter mapped to a voice property.
+#[derive(GodotClass)]
+#[class(base=Resource, init)]
+pub struct KokoroParameterMapping {
+    base: Base<Resource>,
+    #[export]
+    pub parameter: GString,
+    #[export(enum = (Gain, Pitch, Pan))]
+    pub target: i64,
+    #[export]
+    #[init(val = Vector2::new(0., 1.))]
+    pub input_range: Vector2,
+    #[export]
+    #[init(val = Vector2::new(0., 1.))]
+    pub output_range: Vector2,
+    #[export(enum = (Linear, Decibels, Logarithmic, Stepped, Power, Hermite))]
+    pub curve: i64,
+    /// Number of intervals for Stepped.
+    #[export]
+    #[init(val = 4)]
+    pub steps: i64,
+    /// Positive power for the normalized input.
+    #[export]
+    #[init(val = 2.)]
+    pub exponent: f32,
+    /// Normalized start and end slopes, each in [0, 3].
+    #[export]
+    pub slopes: Vector2,
+    #[export(enum = (Override, Add, Multiply))]
+    pub mode: i64,
+    #[export]
+    pub priority: i64,
+    #[export]
+    #[init(val = 5.)]
+    pub smoothing_ms: f32,
+}
+
+#[godot_api]
+impl KokoroParameterMapping {
+    #[constant]
+    pub const GAIN: i64 = 0;
+    #[constant]
+    pub const PITCH: i64 = 1;
+    #[constant]
+    pub const PAN: i64 = 2;
+}
+
+/// A reusable mapping from a global parameter to a bus fader, filter or send.
 #[derive(GodotClass)]
 #[class(base=Resource, init)]
 pub struct KokoroBusAutomation {
     base: Base<Resource>,
-    /// Global RTPC name, 1 to 32 UTF-8 bytes.
+    /// Global parameter name, 1 to 32 UTF-8 bytes.
     #[export]
     pub parameter: GString,
     #[export]

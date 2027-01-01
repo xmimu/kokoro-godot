@@ -2,6 +2,8 @@
 
 Kokoro 将 Godot 作为第一个官方宿主，但核心运行时完全独立。Godot 侧只负责场景、输入、节点生命周期与 `AudioServer` 输出回调；音频事件、Voice、Mixer、DSP 与空间化都在 Rust Runtime 内完成。
 
+本指南使用 0.7 前置 A 开发版接口。请配套构建插件、脚本与资源。已发布的 0.6.1 对应[当时的接入指南](https://github.com/xmimu/kokoro-godot/blob/v0.6.1/docs/GODOT.md)。
+
 ---
 
 ## 1. 环境要求
@@ -155,7 +157,7 @@ func _ready() -> void:
   - `banks: Array[AudioBank]`
 - 场景加载时 `KokoroAudioManager._ready()` 会自动加载它们。
 - `AudioManager.reload_events()` 重读导出的 `events` 和 `banks`，包括相同路径的新字节。**检查返回值**：`false` 表示素材与事件整批未发布。已按需创建的 Bus 会保留，未列出的旧事件仍已注册。读取和解码在调用侧执行，大批量重载建议安排在加载场景中。
-- 同名替换保留事件 ID、并发组与已有冷却记录，重新开始选片序列。存量 Voice 继续使用旧定义和旧素材。重复事件名、损坏 Clip、同键模式冲突或并行数组长度不匹配都会阻止整批提交。每 Clip 的可选数组留空或与 `clips` 对齐；Switch/State 的组和值成对填写，RTPC 属性与参数名对齐。
+- 同名替换保留事件 ID、并发组与已有冷却记录，重新开始选片序列。存量 Voice 继续使用旧定义和旧素材。重复事件名、损坏 Clip、同键模式冲突或并行数组长度不匹配都会阻止整批提交。每 Clip 的可选数组留空或与 `clips` 对齐；选择器条件按原始 Clip 索引关联，参数映射按名称驱动属性。
 - Emitter 节点退出时释放 ID；队列满时 Manager 在后续帧重试。Bus 创建失败会终止当前操作，不会回退修改 Master。
 
 > 提示：GDExtension 自定义 Resource 在编辑器中可能没有自定义 Inspector 和类型下拉；若无法直接创建，可先用 GDScript `AudioEvent.new()` 创建并通过 `ResourceSaver.save()` 保存，或等待[路线图](https://github.com/xmimu/kokoro/blob/main/docs/ROADMAP.md)中的 Editor 插件。
@@ -201,12 +203,8 @@ for row in issues:
 | `fade_out_ms` | `float` | `5.0` | 停止时的默认淡出时间 |
 | `volume_randomization` | `float` | `0.0` | 音量随机化 `[0,1]`，因子 ∈ `[1-r, 1+r]` |
 | `pitch_randomization` | `float` | `0.0` | 音高随机化半音范围 ±r |
-| `clip_switch_groups` / `clip_switch_values` | `PackedStringArray` | 空 | 按 Clip 索引对齐的 Switch 条件组/值；空串表示无该条件 |
-| `clip_state_groups` / `clip_state_values` | `PackedStringArray` | 空 | 按 Clip 索引对齐的 State 条件组/值；空串表示无该条件 |
-| `rtpc_parameters` | `PackedStringArray` | 空 | RTPC 绑定参数名（与后续 RTPC 数组成并行数组） |
-| `rtpc_targets` | `PackedInt32Array` | 空 | RTPC 目标：0 gain、1 pitch、2 pan |
-| `rtpc_input_min` / `rtpc_input_max` | `PackedFloat32Array` | 空 | RTPC 输入范围 |
-| `rtpc_output_min` / `rtpc_output_max` | `PackedFloat32Array` | 空 | RTPC 输出范围 |
+| `selector_requirements` | `Array[KokoroSelectorRequirement]` | 空 | 每项包含 `clip_index`（从 0 起）、`name`、`value`、`scope`，同一 Clip 可有多条条件 |
+| `parameter_mappings` | `Array[KokoroParameterMapping]` | 空 | 通过 `parameter`、`target`、`input_range`、`output_range` 和曲线控制声部属性 |
 | `streaming` | `bool` | `false` | 为 `true` 时通过 `load_asset_bytes_streaming` 加载 Clip（后台解码 + 环形缓冲；适合音乐/长音频）。支持 `seek_voice` 与 Clip 循环区域。 |
 | `cooldown_ms` | `float` | `0.0` | 同一 Event 两次成功播放之间的最小间隔（ms） |
 | `clip_loop_start_frames` | `PackedInt32Array` | 空 | 按 Clip 对齐的循环起点（帧，0 表示素材开头）；解码与 Streaming 资产均生效 |
@@ -297,10 +295,10 @@ AudioManager.set_bus_volume("Music", 0.6)
 AudioManager.set_bus_mute("Music", true)
 AudioManager.set_bus_solo("SFX", true)
 
-# RTPC / Switch / State (global parameter systems)
-AudioManager.set_rtpc("MusicEnergy", 0.75)
-AudioManager.set_switch("Surface", "Metal")
-AudioManager.set_state("Combat", "Boss")
+# Parameter / Selector (global parameter systems)
+AudioManager.set_parameter("MusicEnergy", 0.75)
+AudioManager.set_selector("Surface", "Metal")
+AudioManager.set_selector("Gameplay", "Combat")
 
 AudioManager.add_limiter_effect("Master", 0.95)
 AudioManager.add_compressor_effect("Master", -14.0, 3.0, 8.0, 150.0)
@@ -435,11 +433,11 @@ godot --display-driver headless --audio-driver CoreAudio --path demo --max-fps 6
 
 切换空间档位时，控制线程可能错过本块的命令处理。测试按音频时钟等待当前块、5 ms 交叉淡化以及一个完整的新电平块，最少等待 20 ms，再取 220 ms 内的峰值。在 CoreAudio 48 kHz、每块 512 帧时，最早从第三个完整块读数，避免用跨越切换的峰值判断新档位。
 
-0.5 / 0.6 联动测试在独立的总线组上启用延迟补偿和 High 变速，静音干声，检查双视角、运动、低通遮挡、曲线校验、区域返回和 `Depth` 自动化。双耳模式从内置模型切换到自制合成 HRIR 后，返回路径应持续出声；清除 RTPC 后探测 Bus 峰值归零。停止后还检查实例终态及双耳池回收。
+0.5 / 0.6 联动测试在独立的总线组上启用延迟补偿和 High 变速，静音干声，检查双视角、运动、低通遮挡、曲线校验、区域返回和 `Depth` 自动化。双耳模式从内置模型切换到自制合成 HRIR 后，返回路径应持续出声；清除 Parameter 后探测 Bus 峰值归零。停止后还检查实例终态及双耳池回收。
 
 0.4.x 还检查坏 Bank 的 Clip 原始索引、空槽、并发警告、预检不创建 Bus、流式循环范围，以及 Seek 的 `StreamWaiting` / `StreamReady`、强制虚拟化和恢复原因。双角色预约用例断言 A 的 `Started` 帧等于目标帧、B 收到 `Rejected(Conditions)` 且没有素材 ID。随后静音 SFX，向 `user://` 导出并读回 `RouteMuted`，测试结束删除该临时文件。五类原因的独立 PCM 对比在核心仓库 `footstep_trace` 示例中执行。
 
-Demo 内置 `--smoke-test` 模式，会检查引擎启动、事件注册、音频时钟推进、事件播放与统计。测试还会在 `Music.Loop` 播放期间两次重载定义：第一次应收到 `Concurrency` 拒绝通知，第二次改用 `StealOldest` 后应抢占一次且最终只保留一个 Voice。对象用例会验证两个对象各自设置 Switch/RTPC/importance、`post_event` 实例通知与 `instance_status`、实例参数覆盖与清除、清除对象覆盖后回退到全局参数、同对象重复循环实例按并发被拒绝、`stop_instance` 使实例进入 `Finished`，以及 `destroy_audio_object` 终止该对象的所有实例；同时检查 mix state 压混/恢复与 Master 电平。命令丢失、通知溢出和流式欠载均要求为零。
+Demo 内置 `--smoke-test` 模式，会检查引擎启动、事件注册、音频时钟推进、事件播放与统计。测试还会在 `Music.Loop` 播放期间两次重载定义：第一次应收到 `Concurrency` 拒绝通知，第二次改用 `StealOldest` 后应抢占一次且最终只保留一个 Voice。对象用例会验证两个对象各自设置 Selector/Parameter/importance、`post_event` 实例通知与 `instance_status`、实例参数覆盖与清除、清除对象覆盖后回退到全局参数、同对象重复循环实例按并发被拒绝、`stop_instance` 使实例进入 `Finished`，以及 `destroy_audio_object` 终止该对象的所有实例；同时检查 mix layer 压混/恢复与 Master 电平。命令丢失、通知溢出和流式欠载均要求为零。
 
 ```bash
 # 无界面 + Dummy 音频驱动
@@ -565,18 +563,48 @@ AudioManager (Rust Node, autoload)
 - 循环区域（`clip_loop_start_frames` / `clip_loop_end_frames`）同时作用于解码资产与 Streaming Voice；Streaming 在循环终点（或 EOF）回到循环起点。
 - 已提供每 Voice 效果便捷方法（gain/lowpass/highpass/delay/limiter/compressor/reverb/chorus）；效果尾音会延长 Voice 生命周期，但跨 Block 的精确尾音长度仍是近似值。
 - Event 已支持 Sequential/Shuffle、Cooldown、Loop Region 与 Sample-Accurate `schedule_event`；Layered/Multi-track Container 与交互式音乐尚未实现。
-- 已支持 RTPC / State / Switch、Snapshot、混音层和运行时 Bus 效果器改参。单个实例目前只驱动一个音源。
+- 已支持 Parameter / Selector、Snapshot、混音层和运行时 Bus 效果器改参。单个实例目前只驱动一个音源。
 - `set_listener` 只应影响一个 Listener 节点；`KokoroAudioListener3D` 每帧覆盖。
 - 热重载（`reloadable = true`）未做深度验证；生产构建建议关闭热重载或固定库版本。
 
 ## 对象、预约与混音接口
 
+每个 Clip 可以同时要求多个选择器值。以下示例给第一条素材指定木板材质和全局战斗条件，并按速度调整增益。可在 Inspector 创建同样的资源。名称和值限 1–32 字节 UTF-8。默认 `INHERITED` 依次查本次触发、对象和全局，找到第一个值后直接比较。`GLOBAL_ONLY` 忽略所有局部覆盖。
+
+```gdscript
+var step := AudioEvent.new()
+step.event_name = "Step.Combat"
+step.clips = PackedStringArray(["res://audio/wood.wav"])
+var floor_type := KokoroSelectorRequirement.new()
+floor_type.name = "Surface"
+floor_type.value = "Wood"
+var phase := KokoroSelectorRequirement.new()
+phase.name = "Gameplay"
+phase.value = "Combat"
+phase.scope = KokoroSelectorRequirement.GLOBAL_ONLY
+step.selector_requirements = [floor_type, phase] # clip_index 默认是 0
+var gain := KokoroParameterMapping.new()
+gain.parameter = "Speed"
+gain.target = KokoroParameterMapping.GAIN
+gain.output_range = Vector2(0.2, 1.0)
+step.parameter_mappings = [gain]
+if AudioManager.add_event(step):
+    AudioManager.set_selector("Gameplay", "Combat")
+    var actor := AudioManager.create_audio_object()
+    var id := AudioManager.post_event_with_inputs(step.event_name, actor, 0,
+        {"Surface": "Wood"}, {"Speed": 0.8})
+```
+
+单次提交可用 `post_event_with_inputs(name, object, emitter, selectors, parameters, profile = -1)`，预约可用 `schedule_instance_with_inputs(name, object, emitter, at_sample, policy, grid, selectors, parameters, profile = -1)`。两个字典分别传字符串选项和有限数值，无覆盖传 `{}`。提交时选片，之后清除全局选择器不会改变预约。实例数值仍可更新和清除。返回 0 表示提交失败，非零 ID 可用 `instance_status` 查询最终结果。
+
+普通播放和预约可直接使用 `post_event` 和 `schedule_instance`。下面继续使用 Demo 已注册的脚步事件。
+
 ```gdscript
 # 已注册 SFX.Footstep，事件按 Surface 选片并用 Speed 驱动增益。
 var actor := AudioManager.create_audio_object()
 if actor > 0:
-    AudioManager.set_object_switch(actor, "Surface", "Metal")
-    AudioManager.set_object_rtpc(actor, "Speed", 0.6)
+    AudioManager.set_object_selector(actor, "Surface", "Metal")
+    AudioManager.set_object_parameter(actor, "Speed", 0.6)
     AudioManager.set_object_importance(actor, 20)
     var instance := AudioManager.post_event("SFX.Footstep", actor, 0)
     if instance > 0:
@@ -585,11 +613,11 @@ if actor > 0:
 
 `post_event` 第三个参数是 Emitter ID，0 表示不绑定。返回值为实例 ID，用 `stop_instance(instance)` 停止；旧 `play_event` 返回 Voice ID，用 `try_stop(voice)`。两类数字不能混用。角色离场时调用 `destroy_audio_object(actor)`，同时停止其所有实例，发声点自行管理。布尔返回值表示提交结果；`try_stop` / `try_stop_all` 返回 false 时检查引擎状态，在后续帧重试。旧 `stop` 等入口失败会打印错误。
 
-- `clear_object_switch(actor, group)`、`clear_object_rtpc(actor, name)` 和 `clear_instance_parameter(instance, name)` 清除覆盖。Switch 在下一次选片时生效，RTPC 同时影响当前实例。
+- `clear_selector(name)`、`clear_object_selector(actor, name)`、`clear_object_parameter(actor, name)` 和 `clear_instance_parameter(instance, name)` 清除覆盖。Selector 在下一次选片时生效，Parameter 同时影响当前实例。
 - `schedule_event_with_policy(name, at_sample, policy, grid)`：绝对帧；策略 0 立即、1 跳过、2 内存音频追赶、3 移到下一网格（`grid > 0`）。`poll_voice_event()` 可观察 `Scheduled`、`Started`、`Rejected`、`Cancelled` 等结果。
 - `instance_status(instance)` 返回字典：已知实例含 `state`，取值为 `Submitted`、`Scheduled`、`Playing`、`Finished`、`Stolen`、`Rejected`、`Cancelled` 之一；`Rejected` 时另含 `reason`（拒绝原因名）。这些状态名与 `poll_voice_event` 的通知名不同（例如状态 `Playing` 对应通知 `Started`，`Submitted` 没有通知）。未知或已淘汰实例返回空字典。通知队列溢出不影响该查询。`instance` 是 `post_event` 返回的实例 ID；`schedule_event_with_policy` 返回的是 Voice ID，不能用它查询实例状态。
 - `post_event` 的播放通知同时包含 `instance` 与 `voice`。用 `notification.get("instance")` 匹配返回的实例 ID，旧播放接口的通知没有这个键。Emitter ID 有效范围为 1 到 4294967295，`post_event` 另允许 0 表示不绑定；超出范围的 ID 会被拒绝。
-- `set_user_volume("Music", 0.4)` 设置玩家偏好。`var layer := AudioManager.push_mix_state("Music", -6.0, 80.0)` 在 80ms 内压低音乐，`set_mix_weight(layer, 0.5, 50.0)` 调整权重，`pop_mix_state(layer, 120.0)` 移除此层。返回 0 表示创建失败。快照不覆盖这两类设置。
+- `set_user_volume("Music", 0.4)` 设置玩家偏好。`var layer := AudioManager.push_mix_layer("Music", -6.0, 80.0)` 在 80ms 内压低音乐，`set_mix_layer_weight(layer, 0.5, 50.0)` 调整权重，`pop_mix_layer(layer, 120.0)` 移除此层。返回 0 表示创建失败。快照不覆盖这两类设置。
 - `set_attenuation_position(player.global_position)` 使用玩家位置计算距离，摄像机仍控制方向。`follow_listener_for_attenuation()` 恢复默认。
 - `bus_meter("Master")` 返回最近内部块的 `peak` / `rms`，未知 Bus 返回空字典。`stats()` 补充 `block_number`、`scheduled_voices`、`late_plays`、`stream_sessions` 和 `stream_buffer_bytes`。Manager 每帧自动维护回收队列。
 
@@ -666,12 +694,12 @@ send.output_range = Vector2(0, 0.6)
 send.curve = KokoroBusAutomation.HERMITE
 send.slopes = Vector2.ZERO
 var mappings: Array[KokoroBusAutomation] = [cutoff, send]
-if AudioManager.bind_bus_rtpcs(mappings):
-    AudioManager.set_rtpc("Water", 0.75)
+if AudioManager.bind_bus_parameters(mappings):
+    AudioManager.set_parameter("Water", 0.75)
 ```
 
-- `bind_bus_rtpc(mapping)` 绑定一条。`bind_bus_rtpcs(mappings)` 以一个命令整批提交，任意空元素、无效目标、非法曲线或容量不足都返回 `false` 并保留已有绑定。同一参数和目标重复时，以最后一条为准。绑定时会复制设置，编辑资源后需重新绑定。
-- `set_rtpc(name, value)` 返回提交结果。`clear_rtpc("Water")` 清除全局值并保留映射。`unbind_bus_rtpc(cutoff)` 按资源里的参数名和目标移除映射。对象和实例的参数覆盖只作用于声部，事件的 `rtpc_*` 数组仍用于增益、音高和声像。
+- `bind_bus_parameter(mapping)` 绑定一条。`bind_bus_parameters(mappings)` 以一个命令整批提交，任意空元素、无效目标、非法曲线或容量不足都返回 `false` 并保留已有绑定。同一参数和目标重复时，以最后一条为准。绑定时会复制设置，编辑资源后需重新绑定。
+- `set_parameter(name, value)` 返回提交结果。`clear_parameter("Water")` 清除全局值并保留映射。`unbind_bus_parameter(cutoff)` 按资源里的参数名和目标移除映射。对象和实例的参数覆盖只作用于声部，事件的 `parameter_mappings` 用于增益、音高和声像。
 - `parameter` 占 1–32 个 UTF-8 字节。`input_range` 默认为 `Vector2(0, 1)`，端点有限且递增。输入先限幅再归一化到 0–1。`output_range` 允许递减。滤波器按 `effect_index` 从 0 计数，发送必须已存在。
 
 | `target` | 目标和覆盖范围 |
@@ -880,7 +908,7 @@ AudioManager.set_emitter_air_absorption(id, Vector3(0.02, 0.25, 1.0))
 
 ## 作用域参数、动态与性能对照
 
-`AudioEvent.rtpc_options` 留空或按 rtpc_parameters 对齐，每项为 Dictionary。curve 0–5 依次为线性、dB、对数、阶梯（steps）、幂（exponent）、Hermite（start_slope、end_slope），mode 0–2 为覆盖、加、乘。priority 默认 0，smoothing_ms 默认 5。缺失参数退出合成。按名称依次查实例、对象、事件和全局。事件替换从空值开始。
+在 `AudioEvent.parameter_mappings` 新建 `KokoroParameterMapping`。用 `target` 选择 Gain、Pitch 或 Pan，`input_range` 和 `output_range` 是两个 `Vector2`。曲线 `curve` 支持线性、dB、对数、阶梯、幂和 Hermite，形状参数分别用 `steps`、`exponent`、`slopes`。合成方式 `mode` 支持覆盖、加、乘。默认优先级为 0，平滑时间为 5 ms。按实例、对象、事件和全局顺序查找，缺失时退出合成。事件替换从空值开始。
 
 ```gdscript
 manager.set_parameters(0, "SFX.ActorLoop", {"Speed": 0.6})
@@ -915,7 +943,7 @@ Apple M5 Pro，macOS arm64，Godot 4.7.2，核心 `2f33100`。两种驱动的导
 
 ## 快照、前瞻与主输出
 
-`AudioManager.push_snapshot("quiet", 1, 0.7, 500.0)` 对已保存的总线推子按权重淡入，返回非零句柄。高优先级后叠加，同级按加入顺序。用 `set_mix_weight(id, 0.5, 250.0)` 和 `pop_mix_state(id, 800.0)` 重设和撤销。玩家音量独立。静音、独奏、路由与效果参数由完整快照恢复。
+`AudioManager.push_snapshot("quiet", 1, 0.7, 500.0)` 对已保存的总线推子按权重淡入，返回非零句柄。高优先级后叠加，同级按加入顺序。用 `set_mix_layer_weight(id, 0.5, 250.0)` 和 `pop_mix_layer(id, 800.0)` 重设和撤销。玩家音量独立。静音、独奏、路由与效果参数由完整快照恢复。
 
 先为 Master 打开 `set_bus_latency_compensation("Master", 240)`，再用 `add_lookahead_limiter("Music", 0.9, 240)` 添加 48 kHz 下 5 ms 的限幅器。返回效果索引或 −1，预算须覆盖串联延迟。限制对象为采样峰值。读取 `stats().momentary_lufs`（400 ms，静音 −120）和 `stats().true_peak`（最近块四倍插值线性估计，显示前用 linear_to_db）。界面轮询会漏掉未采到的块。
 
@@ -968,3 +996,18 @@ F5 的 V 在公路两端交替发车。速度 27.78 m/s，约 100 km/h，每次�
 | F7 | 360 ms 溪流片段，保证每个 450 ms 比较窗口覆盖完整周期。128 路压力探针也用这一段 |
 
 需要重新处理时，按来源表将 Freesound 的 HQ MP3 预览命名为对应数字 ID 加 `.mp3`，放到同一目录。在装有 NumPy 和 FFmpeg 的环境中运行 `python3 tools/prepare_demo_audio.py /path/to/previews`。脚本只读本地文件，循环采用首尾交叉淡变，音量处理不会将两个耳朵分开归一化。菜单 C 显示来源，导出时保留 `audio/SOURCES.txt`、WAV 和 Viking v2 T 声明。
+
+## 0.7 命名与诊断适配计划
+
+核心仓库的 `docs/NAMING_PLAN.md` 和 `docs/DIAGNOSTICS_PLAN.md` 分别记录命名和诊断设计。
+
+### A · 游戏输入与混音
+
+- [x] [AudioManager](../src/audio_manager.rs) 和 [AudioEvent](../src/audio_event.rs) 已接入 Parameter、Selector、Mix Layer 以及单次覆盖。F3 的 T 键只给这一步传入 Sand，不改写角色的材质。
+- [x] 在 Godot 4.7.2 的 Dummy 驱动下验证双条件选片、单次输入、预约后改值、零增益与清除回落、坏资源原始 Clip 和条件索引。Demo 和 macOS 导出应用都通过了冒烟和八场景切换。另将含两条条件与一条变调曲线的事件保存为 `.tres`，跳过缓存重新加载，确认 Clip 索引、作用域、名称、值、曲线、范围和平滑时间均保留。
+
+### B · 日志与播放追踪
+
+- [ ] Manager 在主线程分批读取记录，默认向 Godot 控制台输出错误和警告，按分类过滤并合并重复项。音频回调不创建字典、不拼接字符串、不调用 Godot 日志接口。维护和实例查询独立运行。
+- [ ] 替换[当前轮询与导出共用队列](#播放诊断和导出)的消费方式。脚本轮询、JSONL 录制和后续 Profiler 使用独立的有界缓冲。导出沿用 `user://`、新建文件和路径校验限制。能区分源队列溢出与单个订阅者丢失。
+- [ ] 在无界面冒烟和导出包中复现同帧双角色脚步。先同时轮询和录制，对照实例 ID、目标帧和拒播原因。再暂停录制消费、模拟文件写入失败，确认脚本仍能读到后续通知。重复退出和启动，验证旧记录不会进入新会话。0.9 再接入编辑器 Profiler。

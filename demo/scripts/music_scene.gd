@@ -5,7 +5,7 @@ var voice := 0
 
 func _begin() -> void:
 	setup.add_music(AudioManager)
-	AudioManager.set_rtpc("MusicEnergy", 0.75)
+	AudioManager.set_parameter("MusicEnergy", 0.75)
 	_build_display()
 
 func _build_display() -> void:

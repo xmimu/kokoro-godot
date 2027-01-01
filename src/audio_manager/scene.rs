@@ -2,8 +2,10 @@
 use super::*;
 use crate::KokoroBusAutomation;
 use godot::classes::file_access::ModeFlags;
-use kokoro::engine::{BusRtpcBinding, BusRtpcTarget, BusSendState, MAX_REVERB_ZONES, Occlusion};
-use kokoro::engine::{BusRtpcCurve, BusRtpcMode, ResamplingQuality};
+use kokoro::engine::{
+    BusParameterMapping, BusParameterTarget, BusSendState, MAX_REVERB_ZONES, Occlusion,
+};
+use kokoro::engine::{ParameterCurve, ParameterOperation, ResamplingQuality};
 use kokoro::spatial::{
     BinauralMode, HrirBank, HrirDirection, Listener, MAX_HRIR_DIRECTIONS, MAX_HRIR_TAPS,
     MAX_LISTENERS, ReverbZone, SpatialListener,
@@ -18,40 +20,67 @@ pub(super) fn number(d: &VarDictionary, key: &str) -> Option<f32> {
     }
 }
 
-pub(super) fn voice_shape(d: &VarDictionary, b: RtpcBinding) -> Option<RtpcBinding> {
-    let int = |k: &str, default: i64| d.get(k).map_or(Some(default), |v| v.try_to::<i64>().ok());
-    let curve = match int("curve", 0)? {
-        0 => BusRtpcCurve::Linear,
-        1 => BusRtpcCurve::Decibels,
-        2 => BusRtpcCurve::Logarithmic,
-        3 => BusRtpcCurve::Stepped {
-            steps: int("steps", 0)?.try_into().ok()?,
+fn mapping_shape(
+    curve: i64,
+    steps: i64,
+    exponent: f32,
+    slopes: Vector2,
+    mode: i64,
+) -> Option<(ParameterCurve, ParameterOperation)> {
+    use KokoroBusAutomation as Shape;
+    let curve = match curve {
+        Shape::LINEAR => ParameterCurve::Linear,
+        Shape::DECIBELS => ParameterCurve::Decibels,
+        Shape::LOGARITHMIC => ParameterCurve::Logarithmic,
+        Shape::STEPPED => ParameterCurve::Stepped {
+            steps: steps.try_into().ok()?,
         },
-        4 => BusRtpcCurve::Power {
-            exponent: number(d, "exponent")?,
-        },
-        5 => BusRtpcCurve::Hermite {
-            start_slope: number(d, "start_slope")?,
-            end_slope: number(d, "end_slope")?,
+        Shape::POWER => ParameterCurve::Power { exponent },
+        Shape::HERMITE => ParameterCurve::Hermite {
+            start_slope: slopes.x,
+            end_slope: slopes.y,
         },
         _ => return None,
     };
-    let mode = match int("mode", 0)? {
-        0 => BusRtpcMode::Override,
-        1 => BusRtpcMode::Add,
-        2 => BusRtpcMode::Multiply,
+    let mode = match mode {
+        Shape::OVERRIDE => ParameterOperation::Override,
+        Shape::ADD => ParameterOperation::Add,
+        Shape::MULTIPLY => ParameterOperation::Multiply,
         _ => return None,
     };
-    Some(
-        b.with_curve(curve)
+    Some((curve, mode))
+}
+
+impl crate::KokoroParameterMapping {
+    pub(super) fn mapping(&self) -> Option<ParameterMapping> {
+        let target = match self.target {
+            Self::GAIN => VoiceParameterTarget::Gain,
+            Self::PITCH => VoiceParameterTarget::Pitch,
+            Self::PAN => VoiceParameterTarget::Pan,
+            _ => return None,
+        };
+        let (curve, mode) = mapping_shape(
+            self.curve,
+            self.steps,
+            self.exponent,
+            self.slopes,
+            self.mode,
+        )?;
+        Some(
+            ParameterMapping::new(
+                self.parameter.to_string(),
+                target,
+                self.input_range.x,
+                self.input_range.y,
+                self.output_range.x,
+                self.output_range.y,
+            )
+            .with_curve(curve)
             .with_mode(mode)
-            .with_priority(int("priority", 0)?.try_into().ok()?)
-            .with_smoothing_ms(if d.contains_key("smoothing_ms") {
-                number(d, "smoothing_ms")?
-            } else {
-                5.
-            }),
-    )
+            .with_priority(self.priority.try_into().ok()?)
+            .with_smoothing_ms(self.smoothing_ms),
+        )
+    }
 }
 
 fn bus(c: &EngineControl, name: &str) -> Option<BusId> {
@@ -63,51 +92,36 @@ fn bus(c: &EngineControl, name: &str) -> Option<BusId> {
 }
 
 impl KokoroBusAutomation {
-    fn destination(&self, control: &EngineControl) -> Option<BusRtpcTarget> {
+    fn destination(&self, control: &EngineControl) -> Option<BusParameterTarget> {
         let source = bus(control, &self.bus.to_string())?;
         match self.target {
-            Self::FILTER_FREQUENCY => Some(BusRtpcTarget::FilterFrequency {
+            Self::FILTER_FREQUENCY => Some(BusParameterTarget::FilterFrequency {
                 bus: source,
                 index: usize::try_from(self.effect_index).ok()?,
             }),
-            Self::FILTER_Q => Some(BusRtpcTarget::FilterQ {
+            Self::FILTER_Q => Some(BusParameterTarget::FilterQ {
                 bus: source,
                 index: usize::try_from(self.effect_index).ok()?,
             }),
-            Self::SEND_GAIN => Some(BusRtpcTarget::SendGain {
+            Self::SEND_GAIN => Some(BusParameterTarget::SendGain {
                 source,
                 target: bus(control, &self.send_to.to_string())?,
             }),
-            Self::VOLUME => Some(BusRtpcTarget::Volume { bus: source }),
+            Self::VOLUME => Some(BusParameterTarget::Volume { bus: source }),
             _ => None,
         }
     }
 
-    fn binding(&self, control: &EngineControl) -> Option<BusRtpcBinding> {
-        let curve = match self.curve {
-            Self::LINEAR => BusRtpcCurve::Linear,
-            Self::DECIBELS => BusRtpcCurve::Decibels,
-            Self::LOGARITHMIC => BusRtpcCurve::Logarithmic,
-            Self::STEPPED => BusRtpcCurve::Stepped {
-                steps: u16::try_from(self.steps).ok()?,
-            },
-            Self::POWER => BusRtpcCurve::Power {
-                exponent: self.exponent,
-            },
-            Self::HERMITE => BusRtpcCurve::Hermite {
-                start_slope: self.slopes.x,
-                end_slope: self.slopes.y,
-            },
-            _ => return None,
-        };
-        let mode = match self.mode {
-            Self::OVERRIDE => BusRtpcMode::Override,
-            Self::ADD => BusRtpcMode::Add,
-            Self::MULTIPLY => BusRtpcMode::Multiply,
-            _ => return None,
-        };
+    fn binding(&self, control: &EngineControl) -> Option<BusParameterMapping> {
+        let (curve, mode) = mapping_shape(
+            self.curve,
+            self.steps,
+            self.exponent,
+            self.slopes,
+            self.mode,
+        )?;
         Some(
-            BusRtpcBinding::new(
+            BusParameterMapping::new(
                 self.parameter.to_string(),
                 self.destination(control)?,
                 self.input_range.x,
@@ -560,19 +574,19 @@ impl KokoroAudioManager {
         .is_ok()
     }
     #[func]
-    fn bind_bus_rtpc(&self, mapping: Option<Gd<KokoroBusAutomation>>) -> bool {
+    fn bind_bus_parameter(&self, mapping: Option<Gd<KokoroBusAutomation>>) -> bool {
         let (Some(control), Some(mapping)) = (&self.control, mapping) else {
             return false;
         };
         mapping
             .bind()
             .binding(control)
-            .is_some_and(|binding| control.bind_bus_rtpc(binding).is_ok())
+            .is_some_and(|binding| control.bind_bus_parameter(binding).is_ok())
     }
 
     /// Parse the complete batch first, then publish all bindings in one command.
     #[func]
-    fn bind_bus_rtpcs(&self, mappings: Array<Option<Gd<KokoroBusAutomation>>>) -> bool {
+    fn bind_bus_parameters(&self, mappings: Array<Option<Gd<KokoroBusAutomation>>>) -> bool {
         let Some(control) = &self.control else {
             return false;
         };
@@ -580,27 +594,27 @@ impl KokoroAudioManager {
             .iter_shared()
             .map(|mapping| mapping?.bind().binding(control))
             .collect();
-        bindings.is_some_and(|bindings| control.bind_bus_rtpcs(&bindings).is_ok())
+        bindings.is_some_and(|bindings| control.bind_bus_parameters(&bindings).is_ok())
     }
 
     #[func]
-    fn unbind_bus_rtpc(&self, mapping: Option<Gd<KokoroBusAutomation>>) -> bool {
+    fn unbind_bus_parameter(&self, mapping: Option<Gd<KokoroBusAutomation>>) -> bool {
         let (Some(control), Some(mapping)) = (&self.control, mapping) else {
             return false;
         };
         let mapping = mapping.bind();
         mapping.destination(control).is_some_and(|target| {
             control
-                .unbind_bus_rtpc(&mapping.parameter.to_string(), target)
+                .unbind_bus_parameter(&mapping.parameter.to_string(), target)
                 .is_ok()
         })
     }
 
     #[func]
-    fn clear_rtpc(&self, name: GString) -> bool {
+    fn clear_parameter(&self, name: GString) -> bool {
         self.control
             .as_ref()
-            .is_some_and(|c| report("clear_rtpc", c.clear_rtpc(&name.to_string())))
+            .is_some_and(|c| report("clear_parameter", c.clear_parameter(&name.to_string())))
     }
 
     #[func]
