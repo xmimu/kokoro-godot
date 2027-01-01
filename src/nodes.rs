@@ -12,6 +12,9 @@ use crate::audio_manager::KokoroAudioManager;
 pub struct KokoroAudioEmitter3D {
     base: Base<Node3D>,
     emitter_id: i64,
+    /// Host-supplied metres per second. Leave at zero for teleports.
+    #[export]
+    pub velocity: Vector3,
 }
 
 #[godot_api]
@@ -39,7 +42,7 @@ impl INode3D for KokoroAudioEmitter3D {
 impl KokoroAudioEmitter3D {
     /// Plays an event attached to this emitter.
     #[func]
-    fn play_event(&mut self, name: GString) -> i64 {
+    fn play_event(&mut self, name: GString, #[opt(default = -1)] profile: i64) -> i64 {
         if self.emitter_id <= 0 {
             self.ensure_emitter();
         }
@@ -52,7 +55,7 @@ impl KokoroAudioEmitter3D {
         };
         manager
             .bind()
-            .play_event_from_emitter(name, self.emitter_id)
+            .play_event_from_emitter(name, self.emitter_id, profile)
     }
 
     /// Returns the emitter id allocated for this node.
@@ -90,7 +93,7 @@ impl KokoroAudioEmitter3D {
         let position = self.base().get_global_position();
         manager
             .bind()
-            .set_emitter_position(self.emitter_id, position);
+            .set_emitter_motion(self.emitter_id, position, self.velocity);
     }
 }
 
@@ -104,6 +107,9 @@ impl KokoroAudioEmitter3D {
 pub struct KokoroAudioListener3D {
     base: Base<Node3D>,
     active: bool,
+    /// Velocity of the distance anchor in m/s. Set to zero for a teleport.
+    #[export]
+    pub velocity: Vector3,
 }
 
 #[godot_api]
@@ -141,6 +147,8 @@ impl KokoroAudioListener3D {
         let z = transform.basis.col_c();
         let forward = Vector3::new(-z.x, -z.y, -z.z);
         let up = transform.basis.col_b();
-        manager.bind().set_listener(transform.origin, forward, up);
+        manager
+            .bind()
+            .set_listener_motion(transform.origin, forward, up, self.velocity);
     }
 }

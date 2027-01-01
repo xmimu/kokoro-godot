@@ -1,0 +1,11 @@
+[gd_resource type="KokoroBusAutomation" format=3]
+
+[resource]
+parameter = "Depth"
+bus = "SFX"
+target = 2
+send_to = "Reverb"
+output_range = Vector2(0.25, 0.7)
+curve = 5
+slopes = Vector2(0, 0)
+smoothing_ms = 100.0

@@ -1,0 +1,24 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="mat_emitter"]
+albedo_color = Color(0.25, 0.85, 1, 1)
+roughness = 0.2
+emission_enabled = true
+emission = Color(0.2, 0.8, 1, 1)
+emission_energy_multiplier = 1.6
+
+[sub_resource type="SphereMesh" id="mesh_emitter"]
+material = SubResource("mat_emitter")
+radius = 0.26
+height = 0.52
+
+[node name="Source" type="KokoroAudioEmitter3D"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0.9, 0)
+
+[node name="Orb" type="MeshInstance3D" parent="."]
+mesh = SubResource("mesh_emitter")
+
+[node name="Glow" type="OmniLight3D" parent="."]
+light_color = Color(0.25, 0.85, 1, 1)
+light_energy = 1.2
+omni_range = 4.0

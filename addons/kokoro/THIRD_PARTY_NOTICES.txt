@@ -1,0 +1,23 @@
+Viking v2 HRTF data, subject T
+Aalborg University and University of Iceland
+
+Simone Spagnol, Riccardo Miccini and Rúnar Unnthórsson (2020).
+The Viking HRTF dataset v2. https://doi.org/10.5281/zenodo.4160401
+
+Simone Spagnol, Kristján Bjarki Purkhús, Sverrir Karl Björnsson and
+Rúnar Unnthórsson (2019). The Viking HRTF dataset. Proceedings of the
+16th Sound & Music Computing Conference, Málaga, Spain, pp. 55–60.
+https://doi.org/10.5281/zenodo.3249252
+
+Source file: https://sofacoustics.org/data/database/viking/subj_T.sofa
+The source data and these converted measurements are provided under
+Creative Commons Attribution 4.0 International (CC BY 4.0).
+https://creativecommons.org/licenses/by/4.0/
+The license includes a disclaimer of warranties. No endorsement is implied.
+
+Version 2 uses free-field compensated measurements of both ears in an
+anechoic room. Kokoro mapped the 1,513 directions to its coordinate system,
+scaled both ears using one gain per bank (peak ear L1 of 12), and stored
+the responses in float32 KHRF. The 48 kHz bank retains 128 taps per ear.
+The 44.1 kHz bank was resampled from 48 kHz and has 166 taps per ear,
+including a common 24-frame delay. Neither bank discards tail energy.

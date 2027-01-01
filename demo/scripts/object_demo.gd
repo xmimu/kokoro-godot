@@ -96,8 +96,10 @@ func toggle_actor_a_loop() -> void:
 		manager.set_instance_parameter(instance, "Speed", 1.0)
 
 func toggle_instance_override() -> void:
+	if actor_a <= 0:
+		return
 	instance_override = not instance_override
-	if actor_a <= 0 or actor_a_loop <= 0:
+	if actor_a_loop <= 0:
 		return
 	if instance_override:
 		manager.set_instance_parameter(actor_a_loop, "Speed", 1.0)
@@ -144,27 +146,13 @@ func toggle_actor_a_object() -> void:
 	manager.set_object_rtpc(actor_a, "Speed", actor_a_speed)
 	manager.set_object_importance(actor_a, actor_a_bias)
 
-func stop_all() -> void:
+func on_stopped() -> void:
 	if actor_a_loop > 0:
 		last_instance = actor_a_loop
 		actor_a_loop = 0
-	manager.stop_all()
 
 func has_actor_a() -> bool:
 	return actor_a > 0
-
-func get_hud_state() -> Dictionary:
-	return {
-		"actor_a_alive": actor_a > 0,
-		"actor_a_surface": actor_a_surface,
-		"actor_a_speed": actor_a_speed,
-		"actor_a_bias": actor_a_bias,
-		"actor_a_loop": actor_a_loop > 0,
-		"actor_a_override": instance_override,
-		"actor_b_surface": ACTOR_B_SURFACE,
-		"actor_b_speed": ACTOR_B_SPEED,
-		"actor_b_bias": ACTOR_B_BIAS,
-	}
 
 func get_instance_status_text() -> String:
 	if last_instance <= 0:

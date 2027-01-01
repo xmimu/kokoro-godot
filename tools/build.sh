@@ -17,7 +17,15 @@ source="${CARGO_TARGET_DIR:-target}/release/$lib"
 addon="$root/addons/kokoro"
 demo_addon="$root/demo/addons/kokoro"
 
+# Check the packaged credits before replacing either copy of the library.
+notice="$addon/THIRD_PARTY_NOTICES.txt"
+if ! grep -Fq '10.5281/zenodo.4160401' "$notice" ||
+   ! grep -Fq 'https://creativecommons.org/licenses/by/4.0/' "$notice"; then
+  echo "Missing Viking v2 dataset credit or CC BY 4.0 link in $notice" >&2
+  exit 1
+fi
 mkdir -p "$addon/bin" "$demo_addon/bin"
+cp "$notice" "$demo_addon/"
 cp "$source" "$addon/bin/$lib"
 cp "$addon/kokoro.gdextension" "$addon/audio_manager.gd" "$demo_addon/"
 if [[ -f "$addon/kokoro.gdextension.uid" ]]; then
@@ -36,4 +44,5 @@ if [[ ! -s "$list" ]] || ! grep -qx "$extension" "$list"; then
 fi
 
 echo "Godot addon staged in $addon and synced to $demo_addon."
+echo "Include THIRD_PARTY_NOTICES.txt in your product credits (Viking v2 T, CC BY 4.0)."
 echo "Open $root/demo/project.godot in Godot 4.5+."

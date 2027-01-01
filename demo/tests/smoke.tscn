@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tests/smoke.gd" id="1"]
+[ext_resource type="PackedScene" path="res://scenes/stage.tscn" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/actors.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/source.tscn" id="4"]
+
+[node name="Smoke" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Stage" parent="." instance=ExtResource("2")]
+
+[node name="Actors" parent="." instance=ExtResource("3")]
+
+[node name="Source" parent="." instance=ExtResource("4")]

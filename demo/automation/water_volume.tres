@@ -1,0 +1,10 @@
+[gd_resource type="KokoroBusAutomation" format=3]
+
+[resource]
+parameter = "Depth"
+bus = "SFX"
+target = 3
+output_range = Vector2(0, -3)
+curve = 1
+mode = 2
+smoothing_ms = 80.0
