@@ -48,7 +48,10 @@ func _trace_steps() -> void:
 	while not AudioManager.poll_voice_event().is_empty():
 		pass
 	var pair := actors.schedule_missing_step()
-	await get_tree().create_timer(0.4).timeout
+	# A scene change disconnects this callback even if the trace is pending.
+	get_tree().create_timer(0.4).timeout.connect(_finish_trace.bind(pair), CONNECT_ONE_SHOT)
+
+func _finish_trace(pair: Dictionary) -> void:
 	if not is_inside_tree():
 		return
 	AudioManager.set_playback_diagnostics(false)
