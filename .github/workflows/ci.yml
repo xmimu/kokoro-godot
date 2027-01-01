@@ -70,7 +70,9 @@ jobs:
           cargo build --release --locked --target "$other"
           lib=libkokoro_godot.dylib
           lipo -create "target/release/$lib" "target/$other/release/$lib" -output "addons/kokoro/bin/$lib"
-          lipo -verify_arch arm64 x86_64 "addons/kokoro/bin/$lib"
+          for arch in arm64 x86_64; do
+            lipo -archs "addons/kokoro/bin/$lib" | grep -qw "$arch"
+          done
           codesign --force --sign - "addons/kokoro/bin/$lib"
       - name: Archive plugin library for release
         if: github.ref == 'refs/heads/main'
