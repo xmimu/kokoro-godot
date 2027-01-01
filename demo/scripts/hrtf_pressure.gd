@@ -7,6 +7,18 @@ const DEFAULT_TARGET := 25
 const PHASE_MS := 3000
 const SAMPLE_INTERVAL_MS := 15
 
+func _submit_poses(manager: KokoroAudioManager, group: PackedInt64Array, positions: PackedVector3Array, stats: Dictionary) -> bool:
+	var t := float(stats.sample_position) / float(stats.sample_rate)
+	for i in group.size():
+		var angle := TAU * (float(i) / COUNT + 2.0 * t)
+		var el := 1.2 * sin(angle - TAU * t)
+		positions[i] = Vector3(sin(angle) * cos(el), sin(el), -cos(angle) * cos(el))
+	return manager.set_emitter_positions(group, positions)
+
+func _failed(manager: KokoroAudioManager, stage: String, reason: String) -> bool:
+	print("[HRTF] failed stage=", stage, " reason=", reason, " stats=", manager.stats(), " probe=", manager.motion_sample())
+	return false
+
 func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	var target := DEFAULT_TARGET
 	var trace := "--hrtf-trace" in OS.get_cmdline_user_args()
@@ -21,9 +33,17 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		if arg.begins_with("--hrtf-target="):
 			var value := arg.trim_prefix("--hrtf-target=")
 			if not value.is_valid_int() or int(value) < 10 or int(value) > 90:
-				return false
+				return _failed(manager, "setup", "invalid target")
 			target = int(value)
 	print("[HRTF] target=", target)
+	var four := "--hrtf-four-listeners" in OS.get_cmdline_user_args()
+	print("[HRTF] listeners=", 4 if four else 1)
+	if four:
+		var views := []
+		for direction: Vector3 in [Vector3.FORWARD, Vector3.RIGHT, Vector3.BACK, Vector3.LEFT]:
+			views.append({"camera": Transform3D(Basis.looking_at(direction), direction * 0.25)})
+		if not manager.set_listeners(views):
+			return _failed(manager, "setup", "set listeners")
 	var event := AudioEvent.new()
 	event.event_name = "HRTF.Pressure"
 	event.clips = PackedStringArray(["res://audio/current.wav"])
@@ -34,39 +54,60 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	event.max_distance = 24.0
 	event.max_instances = 0
 	if not manager.add_event(event) or not manager.enable_adaptive_hrtf(FLOOR, ceiling, target):
-		return false
+		return _failed(manager, "setup", "configure pressure event")
+	var smooth := "--hrtf-smooth-pause" in OS.get_cmdline_user_args()
+	print("[HRTF] smooth_pause=", smooth)
+	var background_name := event.event_name
+	if smooth:
+		var background := event.duplicate() as AudioEvent
+		background.event_name = "HRTF.Background"
+		background.bus = "Background"
+		# Keep all 128 physical slots. A silent bus would otherwise
+		# virtualize the group before the pause command reaches the mixer.
+		background.below_threshold_policy = 0 # Continue
+		if not manager.create_bus(background.bus, "Master") or not manager.add_event(background):
+			return _failed(manager, "setup", "configure background bus")
+		background_name = background.event_name
 	var emitters := PackedInt64Array()
 	var positions := PackedVector3Array()
 	for i in COUNT:
 		var id := manager.create_emitter()
 		if id <= 0:
-			return false
+			return _failed(manager, "setup", "create emitter")
 		emitters.append(id)
 		positions.append(Vector3.FORWARD)
 	if not manager.set_emitter_positions(emitters, positions):
-		return false
+		return _failed(manager, "setup", "set positions")
 	var handles: Array[int] = []
 	for i in COUNT:
-		var handle := manager.play_event_from_emitter(event.event_name, emitters[i])
+		var handle := manager.play_event_from_emitter(event.event_name if i < FLOOR else background_name, emitters[i])
 		if handle <= 0:
-			return false
+			return _failed(manager, "setup", "start voice")
 		handles.append(handle)
+	if not manager.probe_motion(handles[0]):
+		return _failed(manager, "setup", "enable probe")
 	var still := "--hrtf-still" in OS.get_cmdline_user_args()
 	await tree.create_timer(6.0 if still else 0.2).timeout
 	if still:
 		print("[HRTF] before movement=",manager.stats().binaural_voice_limit)
 	print("[HRTF] driver=", AudioServer.get_driver_name(), " rate=", manager.stats().sample_rate)
+	var previous_profile := -1
+	var fading := false
 	for phase in ["move", "recover", "resume"]:
 		var playing := FLOOR if phase == "recover" else COUNT
 		var group := emitters.slice(0, playing)
 		positions.resize(playing)
 		var max_pending := 0
+		if smooth and phase == "recover":
+			if not fading or manager.bus_meter("Background").get("peak", -1.0) != 0.0:
+				return _failed(manager, phase, "background fade incomplete")
 		for i in range(FLOOR, COUNT):
 			if phase == "recover":
 				manager.pause(handles[i])
 			elif phase == "resume":
 				manager.resume(handles[i])
-		await tree.create_timer(0.1).timeout
+		if smooth and phase == "resume":
+			manager.set_bus_volume("Background", 1.0)
 		var start := Time.get_ticks_msec()
 		var next := start
 		var min_limit := COUNT
@@ -77,24 +118,54 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		var poses := 0
 		var above_target := 0
 		var costs: Array[float] = []
-		var initial := int(manager.stats().sample_position)
+		var profile_counts := [0, 0, 0]
+		var changes := 0
+		var retries := 0
+		# Start the pose batch immediately. Sample from the first frame,
+		# including the first audio window after resuming paused voices.
+		var first := manager.stats()
+		var initial := int(first.sample_position)
+		if not _submit_poses(manager, group, positions, first):
+			return _failed(manager, phase, "initial pose batch")
 		while Time.get_ticks_msec() - start < PHASE_MS:
 			await tree.process_frame
 			var now := Time.get_ticks_msec()
 			if now < next:
 				continue
 			next = now + SAMPLE_INTERVAL_MS
+			# Keep rendering and counting the full group through the fade.
+			# Leave room for the host to submit and observe the 5 ms fader.
+			if smooth and phase == "move" and not fading and now - start >= PHASE_MS - 80:
+				if manager.bus_meter("Background").get("peak", 0.0) <= 0.0:
+					return _failed(manager, phase, "background was silent before fade")
+				manager.set_bus_volume("Background", 0.0)
+				fading = true
 			var stats := manager.stats()
-			if stats.real_voices != COUNT or stats.paused_voices != COUNT - playing:
-				return false
+			if stats.real_voices != COUNT or (now - start >= 100 and stats.paused_voices != COUNT - playing):
+				return _failed(manager, phase, "unexpected voice counts " + str(stats))
 			if stats.binaural_target_percent != target or stats.dropped_commands != 0:
-				return false
+				return _failed(manager, phase, "budget or command loss " + str(stats))
 			max_pending = maxi(max_pending, stats.pending_commands)
+			var probe := manager.motion_sample()
+			# A concurrent audio-thread publication can make a read empty.
+			# Retry on the main thread without skipping this observation.
+			for attempt in 2:
+				if not probe.is_empty():
+					break
+				probe = manager.motion_sample()
+				retries += 1
+			var profile := int(probe.get("selected", -1))
+			if probe.get("voice", 0) != handles[0] or profile < AudioEvent.PROFILE_HRTF_LOW or profile > AudioEvent.PROFILE_HRTF_HIGH:
+				return _failed(manager, phase, "invalid motion probe " + str(probe))
+			profile_counts[profile - AudioEvent.PROFILE_HRTF_LOW] += 1
+			if previous_profile >= 0 and profile != previous_profile:
+				changes += 1
+			previous_profile = profile
 			min_limit = mini(min_limit, stats.binaural_voice_limit)
 			max_limit = maxi(max_limit, stats.binaural_voice_limit)
 			var current_peak := float(manager.bus_meter("Master").get("peak", 0.0))
 			if not is_finite(current_peak) or not is_finite(stats.binaural_render_percent):
-				return false
+				return _failed(manager, phase, "nonfinite meter or cost")
 			peak = maxf(peak, current_peak)
 			min_peak = minf(min_peak, current_peak)
 			if current_peak == 0.0:
@@ -105,16 +176,13 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 			if trace:
 				samples[poses] = Vector3(now - start, stats.binaural_voice_limit, stats.binaural_render_percent)
 			poses += 1
-			var t := float(stats.sample_position) / float(stats.sample_rate)
-			for i in playing:
-				var angle := TAU * (float(i) / COUNT + 2.0 * t)
-				var el := 1.2 * sin(angle - TAU * t)
-				positions[i] = Vector3(sin(angle) * cos(el), sin(el), -cos(angle) * cos(el))
-			if not manager.set_emitter_positions(group, positions):
-				return false
+			if not _submit_poses(manager, group, positions, stats):
+				return _failed(manager, phase, "pose batch")
 		var end := manager.stats()
-		if end.sample_position <= initial or poses == 0 or peak <= 0.0:
-			return false
+		if smooth and phase == "resume" and manager.bus_meter("Background").get("peak", 0.0) <= 0.0:
+			return _failed(manager, phase, "background silent after resume")
+		if end.sample_position <= initial or end.paused_voices != COUNT - playing or poses == 0 or peak <= 0.0:
+			return _failed(manager, phase, "incomplete phase or silent master " + str(end))
 		if trace:
 			for i in poses:
 				var sample := samples[i]
@@ -122,16 +190,21 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		costs.sort()
 		var p95 := costs[ceili(poses * 0.95) - 1]
 		print("[HRTF] ", phase, " playing=", playing, " min=", min_limit, " max=", max_limit,
-			" end=", end.binaural_voice_limit, " poses=", poses, " max_pending=", max_pending, " peak=", peak, " min_peak=", min_peak, " silent=", silent, " above_target=", above_target, " sampled_render_p95_pct=", p95)
+			" low=", profile_counts[0], " medium=", profile_counts[1], " high=", profile_counts[2], " changes=", changes,
+			" end=", end.binaural_voice_limit, " poses=", poses, " retries=", retries, " max_pending=", max_pending, " peak=", peak, " min_peak=", min_peak, " silent=", silent, " above_target=", above_target, " sampled_render_p95_pct=", p95)
 		if end.dropped_commands != 0 or p95 <= 0.0:
-			return false
+			return _failed(manager, phase, "command loss or zero p95 " + str(end))
 		if min_limit < FLOOR or max_limit > ceiling or end.dropped_notifications != 0:
-			return false
+			return _failed(manager, phase, "invalid limit or notification loss " + str(end))
+	if not manager.probe_motion(0):
+		return _failed(manager, "cleanup", "disable probe")
+	if four and not manager.set_listeners([{"camera": Transform3D.IDENTITY}]):
+		return _failed(manager, "cleanup", "reset listeners")
 	for h in handles:
 		if not manager.try_stop(h):
-			return false
+			return _failed(manager, "cleanup", "stop voice")
 	if not manager.enable_hrtf(false):
-		return false
+		return _failed(manager, "cleanup", "disable HRTF")
 	for id in emitters:
 		manager.destroy_emitter(id)
 	var deadline := Time.get_ticks_msec() + 1500
@@ -139,8 +212,8 @@ func run(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 		await tree.process_frame
 		var stopped := manager.stats()
 		if stopped.dropped_commands != 0 or stopped.dropped_notifications != 0:
-			return false
+			return _failed(manager, "cleanup", "loss during teardown")
 		if stopped.real_voices == 0 and stopped.resident_effect_bytes == 0 and stopped.binaural_voice_limit == 0 and stopped.pending_commands == 0:
 			print("[HRTF] stopped voices=0 effects=0 pending=0 drops=0")
 			return true
-	return false
+	return _failed(manager, "cleanup", "teardown timeout")

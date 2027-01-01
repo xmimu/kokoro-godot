@@ -788,10 +788,14 @@ print(s.binaural_voice_limit, s.binaural_target_percent, s.binaural_render_perce
 
 运行以下命令可在 Demo 中检查 128 路运动、暂停至 8 路、再恢复 128 路，每段 3 秒。压力探针默认设 25% 目标，用 `--hrtf-target=60` 复测自适应接口的默认预算。目标范围 10–90。探针只调整 Demo 进程内 Godot 总线的音量。检查活动与暂停声部、丢命令、丢通知、每段主总线信号和关闭回收。位置按模拟帧整批提交，`max_pending` 表示主线程抽样时观察到的最大待处理命令数。`sampled_render_p95_pct` 是主线程抽样的窗口负载 p95。不同机器的上限轨迹可能不同，测试不要求特定降档次数。
 
-加 `--hrtf-trace` 时，主线程在每个阶段结束后输出 `[HRTF] trace,阶段,经过毫秒,双耳上限,负载百分比`。默认关闭。下列命令在 macOS 上记录单轮，再按全阶段、前 500 ms、剩余时段统计。其他平台请替换音频驱动。每个日志只含一轮。汇总工具用全阶段数据核对采样次数、超标次数和 p95，缺失数据会报错。
+加 `--hrtf-four-listeners` 使用前、右、后、左四个等权视角，相机沿各自朝向偏移 0.25 米。共用一份立体声输出。结束前恢复单监听者、解除探针并检查回收。省略时仍为单监听者。切换阶段后立即提交位置，从第一帧开始抽样。暂停命令异步生效，前 100 ms 保留全部过渡样本，之后校验暂停声部数。
+
+默认批量暂停立即冻结游标。可追加 `--hrtf-smooth-pause`，让待暂停的 120 路经过独立 Background 总线。运动末尾预留 80 ms 供主线程提交、混音器完成 5 ms 淡出并回报零峰值，期间继续抽样。恢复声部后将这条专用总线淡入到初始电平 1，并确认重新发声。该组静音策略设为 Continue，避免自动虚拟化减少测试中的物理槽位。其余 8 路、共享音量和系统音量均不随该总线变化。
+
+加 `--hrtf-trace` 时，主线程在每个阶段结束后输出 `[HRTF] trace,阶段,经过毫秒,双耳上限,负载百分比`。默认关闭。下列命令在 macOS 上记录单轮，再按全阶段、前 500 ms 和首秒分别与剩余时段对照。其他平台请替换音频驱动。每个日志只含一轮。汇总工具用全阶段数据核对采样次数、超标次数、p95 和第一路探针各档抽样次数。CSV 的 low、medium、high 和 profile_changes 只在整段统计，包含跨阶段切档。音频线程发布探针时，主线程可能暂时读到空值。遇到空值在同一帧最多重读两次，按阶段记录为日志 retries 和 CSV probe_retries。仍为空、声部不符或档位不符均会报错，不剔除样本。失败日志附阶段、原因、引擎统计和探针。实测见[四监听者与批量暂停复测](RELEASING.md#四监听者与批量暂停复测)。
 
 ```sh
-godot --path demo --display-driver headless --audio-driver CoreAudio --max-fps 60 --quit-after 1800 -- --hrtf-pressure --hrtf-target=25 --hrtf-trace > pressure.log 2>&1
+godot --path demo --display-driver headless --audio-driver CoreAudio --max-fps 60 --quit-after 1800 -- --hrtf-pressure --hrtf-four-listeners --hrtf-target=25 --hrtf-trace > pressure.log 2>&1
 python3 tools/summarize_hrtf_trace.py pressure.log
 ```
 
