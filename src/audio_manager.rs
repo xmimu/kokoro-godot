@@ -1472,6 +1472,22 @@ impl KokoroAudioManager {
         c.add_bus_effect_with_id(id, Box::new(Limiter::with_lookahead(threshold, n)))
             .map_or(-1, |i| i as i64)
     }
+    /// Fixed linear ceiling and total latency. Returns the bypass slot.
+    #[func]
+    fn add_true_peak_limiter(&self, name: GString, ceiling: f32, frames: i32) -> i64 {
+        let (Some(c), Ok(n)) = (&self.control, u16::try_from(frames)) else {
+            return -1;
+        };
+        let Some(effect) = kokoro::dsp::TruePeakLimiter::new(ceiling, n) else {
+            return -1;
+        };
+        let Some(id) = self.ensure_bus(&name.to_string()) else {
+            return -1;
+        };
+        c.add_bus_effect_with_id(id, Box::new(effect))
+            .map_or(-1, |i| i as i64)
+    }
+
     #[func]
     fn push_mix_state(&self, bus: GString, db: f32, fade_ms: f32) -> i64 {
         let Some(c) = &self.control else {

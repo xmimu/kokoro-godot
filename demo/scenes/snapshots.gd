@@ -1,5 +1,7 @@
 extends "res://scripts/music_scene.gd"
 
+const CEILING := 0.039810717 # −28 dBTP, intentionally low to make bypass audible
+
 var combat := 0
 var pause_mix := 0
 var weight := 1.0
@@ -12,7 +14,7 @@ func _begin() -> void:
 	setup.add_shoot(AudioManager)
 	var frames := roundi(AudioServer.get_mix_rate() * 0.005)
 	AudioManager.set_bus_latency_compensation("Master", frames)
-	slot = AudioManager.add_lookahead_limiter("Master", 0.04, frames)
+	slot = AudioManager.add_true_peak_limiter("Master", CEILING, frames)
 	AudioManager.set_bus_volume("Music", 0.35)
 	AudioManager.save_snapshot("combat")
 	AudioManager.set_bus_volume("Music", 0.12)
@@ -52,6 +54,6 @@ func _handle(key: Key) -> void:
 				bypassed = not bypassed
 
 func _summary(stats: Dictionary) -> String:
-	return "战斗   %s       强度   %.0f%%       暂停   %s       背景音量   %.0f%%\n混音输出   %.1f LUFS  /  400 ms       %.1f dBTP       5 ms 前瞻限幅   %s" % [
+	return "战斗   %s       强度   %.0f%%       暂停   %s       背景音量   %.0f%%\n混音输出   %.1f LUFS  /  400 ms       %.1f dBTP       5 ms 真峰值限幅   %s" % [
 		"开" if combat else "关", weight * 100, "开" if pause_mix else "关", player * 100,
-		stats.momentary_lufs, linear_to_db(maxf(stats.true_peak, 0.000001)), "旁路" if bypassed else "−28 dBFS"]
+		stats.momentary_lufs, linear_to_db(maxf(stats.true_peak, 0.000001)), "旁路" if bypassed else "−28 dBTP"]

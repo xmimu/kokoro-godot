@@ -412,7 +412,7 @@ func _on_shoot() -> void:
 | 5 / F5 | [回声站](../demo/scenes/propagation.tscn) | WASD 行走，点击捕获鼠标，Tab 释放。R 启停电台、E 开关门、M 换材质、空格开枪、B 切换环境反射，V 让汽车驶过。 |
 | 6 / F6 | [声部管理](../demo/scenes/voices.tscn) | `R` 播放海浪，`V` 强制虚拟化或恢复，`G` 开关三个相邻的 Garden 循环，观察半径限制和实声数 |
 | 7 / F7 | [指向与空气吸收](../demo/scenes/emission.tscn) | `R` 循环，`T` 在 0–180° 间按 45° 旋转，`D` 在定向和全向间切换，`A` 开关空气吸收，`M` 在 5、10、20 米间切换 |
-| 8 / F8 | [战斗与暂停](../demo/scenes/snapshots.tscn) | R 播放，空格开火，A 切战斗混音，P 叠加或撤销暂停混音，W 调战斗权重，V 调玩家背景音量，B 旁路主限幅器。观察分轨和主输出响度、真峰值 |
+| 8 / F8 | [战斗与暂停](../demo/scenes/snapshots.tscn) | R 播放，空格开火，A 切战斗混音，P 叠加或撤销暂停混音，W 调战斗权重，V 调玩家背景音量，B 旁路或恢复主输出真峰值限幅器。观察分轨和主输出响度、真峰值 |
 
 各场景按 `L` 停止全部声音。菜单和测试场景都能按 `C` 查看完整 HRTF 署名及音效来源，弹窗可滚动、复制。弹窗打开时按 `C` 或 `Esc` 先关闭弹窗。播放、混音和声部场景中的两排柱形图采样自 Music、SFX 总线的峰值表，数值为当前峰值。
 
@@ -542,7 +542,7 @@ AudioManager (Rust Node, autoload)
 | `play_event` 返回 0 | 事件名未注册（先 `add_event` / `reload_events`）、命令队列满或 GDExtension 未初始化 |
 | 没有声音但统计在增长 | 检查 Godot 主音量、AudioStreamPlayer 是否在播放、Master Bus 是否被 Mute/Solo 影响；`get_length()` 为 0 属正常（无限流） |
 | 空间音频没有方向变化 | 事件 `spatial` 未开启且播放时未提供位置/Emitter；或场景中没有 `KokoroAudioListener3D`（默认 Listener 在原点朝向 -Z） |
-| 输出失真/削波 | 0.1 不自动限幅；给 Master 添加 `AudioLimiter`（播放与混音场景已加），或降低事件/Bus 音量 |
+| 输出失真/削波 | 降低事件或总线增益，按需在 Master 末端使用 [真峰值限幅](#快照前瞻与主输出) |
 | 音乐/音效在导出后消失 / 日志提示 clip not found | 音频 `.wav` 导入方式不是 `Keep File (exported as is)`，PCK 中没有原始文件；按 4.4 设置 `importer="keep"` 并重新导出 |
 | `rate_scale` 无效 | 0.1 的 `_mix` 忽略 `rate_scale`，请用 `set_voice_pitch` 或事件 pitch 控制音高 |
 | 多个 Listener 行为异常 | 0.1 仅支持单 Listener；只激活一个 `KokoroAudioListener3D` |
@@ -604,7 +604,7 @@ AudioManager.set_bus_latency_compensation("MusicGroup", 1024)
 - `create_bus(name, parent)` 指定父级。先建组再注册路由到该组的事件，已有 Bus 不能改父级。可通过[总线参数自动化](#总线参数自动化)同时控制多条路由。
 - `replace_bus_sends([{"source":"Score", "target":"Hall", "gain":0.5}])` 替换**整个引擎**的普通 Send 图；`[]` 清空。`set_bus_effect_bypass("Score", 0, true, 5.0)` 用 5 ms 淡到干声，旁路时效果仍运行。
 - `set_bus_latency_compensation(bus, max_frames)` 默认关闭，1–65536 指定组内最大处理延迟，传 0 撤销。只对齐 Bus 效果声明的固定处理延迟，保留回声、混响预延迟和耳间时差。前瞻限幅器声明配置的帧数，普通限幅器为 0。延迟线每份计划最多 8 MiB，每引擎累计最多 32 MiB；超预算保留原图。变更长度时新延迟线从静音开始。
-- `set_resampling_quality(quality)` 选择实时变速：0 线性、1 均衡（默认）、2 高质量。作用于新旧 PCM 和流式声音，保留游标。首次选择高质量时在控制线程建立约 2.24 MiB 系数表，建议在加载时配置。
+- `set_resampling_quality(quality)` 选择实时变速：0 线性、1 均衡（默认）、2 高质量。作用于新旧 PCM 和流式声音，保留游标。首次选择高质量时在控制线程建立约 2.25 MiB 系数表，建议在加载时配置。每个渲染器预留 10 KiB 工作区，复用高倍率 PCM 的插值系数。高质量档在原速附近平滑切入抗混叠滤波。
 
 ```gdscript
 # 使用自定义分屏时先停用自动同步单视角的监听节点。
@@ -904,6 +904,18 @@ Apple M5 Pro，macOS arm64，Godot 4.7.2，核心 `2f33100`。两种驱动的导
 `AudioManager.push_snapshot("quiet", 1, 0.7, 500.0)` 对已保存的总线推子按权重淡入，返回非零句柄。高优先级后叠加，同级按加入顺序。用 `set_mix_weight(id, 0.5, 250.0)` 和 `pop_mix_state(id, 800.0)` 重设和撤销。玩家音量独立。静音、独奏、路由与效果参数由完整快照恢复。
 
 先为 Master 打开 `set_bus_latency_compensation("Master", 240)`，再用 `add_lookahead_limiter("Music", 0.9, 240)` 添加 48 kHz 下 5 ms 的限幅器。返回效果索引或 −1，预算须覆盖串联延迟。限制对象为采样峰值。读取 `stats().momentary_lufs`（400 ms，静音 −120）和 `stats().true_peak`（最近块四倍插值线性估计，显示前用 linear_to_db）。界面轮询会漏掉未采到的块。
+
+要约束采样点间的峰值，在 Master 最后一个插槽使用 16 倍检测。以下示例假设没有其他带处理延迟的效果。
+
+```gdscript
+var frames := maxi(70, roundi(AudioServer.get_mix_rate() * 0.005))
+if AudioManager.set_bus_latency_compensation("Master", frames):
+    var slot := AudioManager.add_true_peak_limiter("Master", db_to_linear(-1.0), frames)
+    if slot < 0:
+        push_error("无法添加真峰值限幅器")
+```
+
+`ceiling` 是线性振幅 0.01–1，`frames` 是总延迟 70–65535 帧。左右声道共用增益，固定 100 ms 释放。失败返回 −1，成功返回旁路用的效果索引。F8 演示采用较低的 −28 dBTP，按 B 比较旁路与恢复。旁路和淡变期间干声会越过上限。统计仍为 4 倍估计，后续 Godot 增益或重采样也会影响最终输出。
 
 压力轨迹 CSV 的 peak_pct、limit_changes、mean_eligible_slots 分别表示窗口内最高抽样负载、相邻抽样名额变化次数和按播放数截断的平均名额。仅本探针所有播放声部都符合双耳条件。silent 统计抽样主总线峰值为零的次数，不代表设备欠载计数。
 

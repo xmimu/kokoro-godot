@@ -188,13 +188,26 @@ func _ready() -> void:
 		_check(rear > 0 and rear < front * 0.35 and omni > rear * 3, "cone and omni output")
 		_check(emission.air and emission.distance == 2 and far > 0 and far < omni, "air loss at 20 m")
 	if await _go(KEY_F8, 7):
+		var fx = get_tree().current_scene
+		_check(fx.slot >= 0, "true peak slot")
+		_check(AudioManager.add_true_peak_limiter("Master", 0.8, 69) == -1, "reject short prediction")
+		_check(AudioManager.add_true_peak_limiter("Master", 1.2, 240) == -1, "reject invalid ceiling")
 		_key(KEY_R)
 		await get_tree().create_timer(0.35).timeout
-		var limited := await Probe.peak_over_window(get_tree(), AudioManager, "Master", 0.35)
+		var limited := 0.0
+		var peak_tp := 0.0
+		for i in 24:
+			await get_tree().process_frame
+			limited = maxf(limited, AudioManager.bus_meter("Master").peak)
+			peak_tp = maxf(peak_tp, AudioManager.stats().true_peak)
+		_check(peak_tp > 0 and peak_tp <= fx.CEILING + 0.000001, "intersample ceiling")
 		_key(KEY_B)
 		var dry := await Probe.peak_over_window(get_tree(), AudioManager, "Master", 0.45)
-		print("[SCENES] limited=", limited, " dry=", dry)
-		_check(limited > 0 and limited <= 0.0401 and dry > limited, "lookahead bypass")
+		print("[SCENES] limited=", limited, " tp=", peak_tp, " dry=", dry)
+		_check(limited > 0 and limited <= fx.CEILING + 0.000001 and dry > fx.CEILING, "true peak bypass")
+		_key(KEY_B)
+		await get_tree().create_timer(0.12).timeout
+		_check(not fx.bypassed and AudioManager.stats().true_peak <= fx.CEILING + 0.000001, "restore true peak")
 		_key(KEY_A)
 		_key(KEY_P)
 		_key(KEY_W)
