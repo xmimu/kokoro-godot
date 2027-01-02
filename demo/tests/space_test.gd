@@ -128,6 +128,31 @@ func _water() -> void:
 	_check(not scene.underwater and scene.mode==2 and AudioManager.stats().total_plays>=2,"surface and compressor")
 
 func _station() -> void:
+	_press(KEY_R) # Isolate the engine on SFX at the hall spawn.
+	_press(KEY_V)
+	var approach := 0.0
+	var direct := 0.0
+	var recede := 0.0
+	var timeout := get_tree().create_timer(3.5)
+	while scene.motor and timeout.time_left > 0:
+		await get_tree().physics_frame
+		var motion := AudioManager.motion_sample()
+		if motion.get("voice",0) != scene.motor or not scene.motor:
+			continue
+		var rms: float = AudioManager.bus_meter("SFX").rms
+		if scene.car_hits == 0:
+			direct = maxf(direct,rms)
+		# The jamb is at ~18 m acoustic distance. Sample beyond it on both
+		# sides, where all five rays hit the wall but the door still carries sound.
+		elif scene.car_hits == 5 and motion.distance >= 20 and motion.distance <= 26:
+			if motion.pitch > 1:
+				approach = maxf(approach,rms)
+			else:
+				recede = maxf(recede,rms)
+	print("[SPACES] hall engine rms=",approach," / ",direct," / ",recede)
+	_check(not scene.motor and direct > 0 and minf(approach,recede) > direct*0.3,
+		"doorway diffraction on both sides of the hall drive-by")
+	_press(KEY_R)
 	_press(KEY_E)
 	await _walk(KEY_W,0.85)
 	_check(scene.closed and scene.hits==5,"door blocks the radio")

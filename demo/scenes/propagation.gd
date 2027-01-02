@@ -91,18 +91,13 @@ func _physics_process(delta: float) -> void:
 	if footsteps > 1.85:
 		footsteps = 0.0
 		AudioManager.play_event_at("Walk.footstep",player.position-Vector3.UP*0.7)
-	if motor:
-		$Car.position.x += travel*SPEED*delta
-		car_rays -= delta
-		if car_rays <= 0:
-			_car_occlusion()
-		if absf($Car.position.x) >= START:
-			_stop_car()
 	var door: StaticBody3D = $Station.door
 	if closed and absf(player.position.z+3.0) < 0.52 and absf(player.position.x)<1.55:
 		closed = false
 	var moving := not is_equal_approx(door.position.x,0.0 if closed else 2.55)
 	door.position.x = move_toward(door.position.x,0.0 if closed else 2.55,4.2*delta)
+	var z := camera.global_position.z
+	var room := 0 if z>3 else (1 if z>-3 else (2 if z>-9 else 3))
 	last_rays -= delta
 	if moving or last_rays<=0:
 		last_rays = 0.035 if player.velocity.length_squared()>0 else 0.08
@@ -110,8 +105,6 @@ func _physics_process(delta: float) -> void:
 		portals[1].open = aperture
 		portals[1].center.x = -1.15*(1.0-aperture)
 		portals[1].extent.x = maxf(0.001,1.15*aperture)
-		var z := camera.global_position.z
-		var room := 0 if z>3 else (1 if z>-3 else (2 if z>-9 else 3))
 		var path := AudioManager.portal_path(portals,room,camera.global_position,3,$Source.global_position)
 		bend = path.get("excess_seconds",0.0)
 		var bands: Vector3 = path.get("bands",Vector3.ZERO) if bend > 0.000001 else Vector3.ZERO
@@ -120,11 +113,24 @@ func _physics_process(delta: float) -> void:
 		# Keep material transmission at the true source when the opening closes.
 		var apparent: Vector3 = path.get("apparent",$Source.global_position)
 		$Feed.global_position = $Source.global_position.lerp(apparent,clampf(hits/5.0,0,1)*bands.y**0.25)
+	if motor:
+		$Car.position.x += travel*SPEED*delta
+		car_rays -= delta
+		if absf($Car.position.x) >= START:
+			_stop_car()
+		elif car_rays <= 0:
+			_car_occlusion(room)
 
-func _car_occlusion() -> void:
+func _car_occlusion(room: int) -> void:
 	car_rays = 0.03
+	var bands := Vector3.ZERO
+	if room != 0:
+		# At the jamb the path approaches unity even while the thick wall still
+		# blocks all five rays. Keep the moving emitter at its true Doppler position.
+		var path := AudioManager.portal_path(portals,room,camera.global_position,0,$Car.global_position)
+		bands = path.get("bands",Vector3.ZERO)
 	car_hits = Rays.update(AudioManager,get_world_3d().direct_space_state,$Car.get_emitter_id(),
-		0,camera.global_position,$Car.global_position,2,0.22)
+		0,camera.global_position,$Car.global_position,2,0.22,bands)
 
 func _stop_car() -> void:
 	if motor:
