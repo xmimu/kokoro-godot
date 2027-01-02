@@ -547,6 +547,27 @@ func _check_profiles_and_fader(tree: SceneTree, manager: KokoroAudioManager) -> 
 		return false
 	return manager.try_stop(voice) and manager.enable_hrtf(false)
 
+func _check_propagation(manager: KokoroAudioManager, id: int) -> bool:
+	var panel := {"a":0, "b":1, "center":Vector3(0,0,-1), "extent":Vector3(1,2,0), "open":1,
+		"panel_offset":Vector3.RIGHT, "panel_transmission":Vector3(0.96,0.8,0.55)}
+	var rays := [PackedVector3Array([Vector3.ZERO]),PackedVector3Array()]
+	var frame := manager.audio_sample_position()
+	var target := Vector3(0,0,-2)
+	var s := manager.update_emitter_propagation(id,0,frame,9600,[panel],rays,0,Vector3.ZERO,1,target)
+	# Half-open curtain, one obstructed ray and one clear ray.
+	if s.is_empty() or s.hits!=1 or s.blocked!=0.5 or not is_equal_approx(s.gain.y,0.95276926):
+		return false
+	if not manager.portal_path([panel],0,Vector3.ZERO,1,target).is_empty():
+		return false
+	var invalid := panel.duplicate()
+	invalid.erase("panel_transmission")
+	if not manager.update_emitter_propagation(id,0,frame,9600,[invalid],rays,0,Vector3.ZERO,1,target).is_empty():
+		return false
+	for bad in [[],[Vector3.ZERO],[PackedVector3Array([Vector3(-1,0,0)])]]:
+		if not manager.update_emitter_propagation(id,0,frame,9600,[panel],bad,0,Vector3.ZERO,1,target).is_empty():
+			return false
+	return true
+
 func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	var step := AudioEvent.new()
 	step.event_name = "SFX.RoomProbe"
@@ -601,6 +622,7 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	var camera := Transform3D.IDENTITY
 	var ok := manager.set_listeners([{"camera":camera, "anchor":Vector3.ZERO}, {"camera":camera, "velocity":Vector3.ZERO, "weight":1}])
 	ok = manager.set_emitter_motion(id, Vector3(0, 0, -2), Vector3(0, 0, 2)) and ok
+	ok = _check_propagation(manager,id) and ok
 	var barrier := StaticBody3D.new()
 	barrier.collision_layer = 1 << 30
 	barrier.position = Vector3(0, 0, -0.6)

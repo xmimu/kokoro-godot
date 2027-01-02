@@ -167,7 +167,7 @@ func _station() -> void:
 	_press(KEY_M)
 	_press(KEY_M)
 	await _wait(0.75)
-	_check(scene.closed and scene.portals[1].open == 0 and scene.material == 2,"closed curtain")
+	_check(scene.closed and scene.portals[1].panel_offset == Vector3.ZERO and scene.material == 2,"closed curtain")
 	await _curtain_pass()
 
 func _curtain_pass() -> void:

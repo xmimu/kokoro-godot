@@ -92,8 +92,8 @@ func _ready() -> void:
 			_check(Input.mouse_mode==Input.MOUSE_MODE_VISIBLE,"release mouse")
 			station.player.rotation = Vector3.ZERO
 			station.camera.rotation = Vector3.ZERO
-		var bent := AudioManager.portal_path(station.portals,1,Vector3(4.5,1.55,1.9),3,station.get_node("Source").global_position)
-		_check(not bent.is_empty() and bent.hops==2 and bent.excess_seconds>0 and bent.bands.z<bent.bands.x,"portal diffraction")
+		var bent := AudioManager.portal_path([station.portals[0]],1,Vector3(4.5,1.55,1.9),0,Vector3(0,1,14.5))
+		_check(not bent.is_empty() and bent.hops==1 and bent.excess_seconds>0 and bent.bands.z<bent.bands.x,"portal diffraction")
 		_key(KEY_R)
 		await get_tree().create_timer(0.35).timeout
 		_check(AudioManager.probe_motion(station.loop), "start motion diagnostics")

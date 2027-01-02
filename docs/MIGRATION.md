@@ -21,8 +21,8 @@ Kokoro 的 Godot 4 GDExtension 适配层已从核心仓库拆分到本仓库（`
 ```toml
 [dependencies]
 godot = { version = "0.5", features = ["api-4-5"] }
-kokoro = { git = "https://github.com/xmimu/kokoro.git", rev = "11a1bbabb4918766a1a4b599e2432293f977fb7c", default-features = false }
-kokoro-hrtf = { git = "https://github.com/xmimu/kokoro.git", rev = "11a1bbabb4918766a1a4b599e2432293f977fb7c" }
+kokoro = { git = "https://github.com/xmimu/kokoro.git", rev = "e9e71b8f86e27c7b6c03537bee9ea9a54c2e3f74", default-features = false }
+kokoro-hrtf = { git = "https://github.com/xmimu/kokoro.git", rev = "e9e71b8f86e27c7b6c03537bee9ea9a54c2e3f74" }
 ```
 
 - 通过 `kokoro-hrtf` 解析离线编译的双耳 Bank，通过 `kokoro::engine`、`kokoro::dsp`、`kokoro::spatial`、`kokoro::types` 等公开模块访问核心 API。
@@ -71,6 +71,7 @@ pwsh -NoProfile -Command {
 - 0.7 前置 A 统一了 Parameter、Selector 和 Mix Layer 的方法名。事件用 `selector_requirements` 和 `parameter_mappings` 保存条件与曲线。请配套更新资源、脚本和插件，示例见[对象、预约与混音接口](GODOT.md#对象预约与混音接口)。
 - 0.7 前置 B 要求录制前先调用 `subscribe_trace`，再将订阅 ID 传给 `export_voice_trace(path, id)`。脚本轮询和导出各自读取，参见[播放诊断和导出](GODOT.md#播放诊断和导出)。
 - 0.7 音乐与容器增加了 [Manager 的音乐接口](GODOT.md#音乐与容器)。`LOG_ALL` 现在是 255，显式使用旧掩码 127 会过滤掉 Music。新脚本需配套构建当前扩展。
+- 0.7 [传播接口](GODOT.md#材质与过期)使用 `audio_sample_position()` 和 `update_emitter_propagation`。把原始命中材质与完整门框传给核心，滑门额外传入位移和材质。移除脚本中的逐层相乘、开口裁剪、路径合并和声源方向插值。
 - 自 0.6.1 起，事件注册失败时 `start()` 返回 `false`，修正资源后可重试。需要同步引擎时钟时请调用 `AudioManager.audio_time_seconds()`。
 
 ## 从核心仓库升级的步骤

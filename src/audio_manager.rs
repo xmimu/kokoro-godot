@@ -356,6 +356,8 @@ impl INode for KokoroAudioManager {
 #[godot_api]
 impl KokoroAudioManager {
     #[constant]
+    pub const MAX_PROPAGATION_LAYERS: i32 = kokoro::spatial::rooms::MAX_LAYERS as i32;
+    #[constant]
     pub const LOG_OFF: i32 = kokoro::engine::LogLevel::Off as i32;
     #[constant]
     pub const LOG_ERROR: i32 = kokoro::engine::LogLevel::Error as i32;

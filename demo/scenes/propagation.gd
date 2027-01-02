@@ -18,7 +18,6 @@ const START := 42.0
 var wet := true
 var zones := []
 var portals := []
-var panel_portals := []
 var bend := 0.0
 var last_rays := -1.0
 @onready var player: CharacterBody3D = $Player
@@ -36,7 +35,6 @@ func _begin() -> void:
 	for i in 3:
 		portals.append({"a":i,"b":i+1,"center":Vector3(0,1.25,3-6*i),
 			"extent":Vector3(1.15,1.25,0),"open":1.0})
-	panel_portals = portals.duplicate(true)
 	# Bake the booth's image reflections once. Align the other returns to the FFT partition.
 	var rate := int(AudioServer.get_mix_rate())
 	var ir := AudioManager.bake_room(Vector3(6.2,3.3,6), Vector3(3.1,1.38,3.1), Vector3(3.1,1.55,4.0),
@@ -62,6 +60,7 @@ func _begin() -> void:
 func _set_material(index: int) -> void:
 	material = index
 	$Station.door.set_meta("transmission", BANDS[index])
+	portals[1].panel_transmission = BANDS[index]
 	$Station.face.material_override.albedo_color = COLORS[index]
 
 func _exit_tree() -> void:
@@ -96,47 +95,23 @@ func _physics_process(delta: float) -> void:
 	door.position.x = move_toward(door.position.x,0.0 if closed else 2.55,4.2*delta)
 	var z := camera.global_position.z
 	var room := 0 if z>3 else (1 if z>-3 else (2 if z>-9 else 3))
+	portals[1].panel_offset = Vector3(door.position.x,0,0)
 	last_rays -= delta
 	if moving or last_rays<=0:
 		last_rays = 0.035 if player.velocity.length_squared()>0 else 0.08
-		var aperture := clampf(door.position.x / 2.3,0.0,1.0)
-		portals[1].open = aperture
-		portals[1].center.x = -1.15*(1.0-aperture)
-		portals[1].extent.x = maxf(0.001,1.15*aperture)
-		panel_portals[1].open = 1.0-aperture
-		panel_portals[1].center.x = 1.15*aperture
-		panel_portals[1].extent.x = maxf(0.001,1.15*(1.0-aperture))
-		var path := AudioManager.portal_path(portals,room,camera.global_position,3,$Source.global_position)
-		bend = path.get("excess_seconds",0.0)
-		var bands: Vector3 = path.get("bands",Vector3.ZERO) if bend > 0.000001 else Vector3.ZERO
 		hits = radio_probe.update(AudioManager,get_world_3d().direct_space_state,$Feed.get_emitter_id(),
-			0,camera.global_position,$Source.global_position,2,0.22,bands)
-		# Keep material transmission at the true source when the opening closes.
-		var apparent: Vector3 = path.get("apparent",$Source.global_position)
-		$Feed.global_position = $Source.global_position.lerp(apparent,clampf(hits/5.0,0,1)*bands.y**0.25)
+			0,camera.global_position,$Source.global_position,2,0.22,portals,room,3)
+		if hits >= 0:
+			bend = radio_probe.excess_seconds
+			$Feed.global_position = radio_probe.apparent
 	if motor:
 		$Car.position.x += travel*SPEED*delta
 		if absf($Car.position.x) >= START:
 			_stop_car()
 		else:
-			_car_occlusion(room)
-
-func _car_occlusion(room: int) -> void:
-	var bands := Vector3.ZERO
-	if room == 1 or (room >= 2 and portals[1].open > 0):
-		# At the jamb the path approaches unity even while the thick wall still
-		# blocks all five rays. Keep the moving emitter at its true Doppler position.
-		var path := AudioManager.portal_path(portals,room,camera.global_position,0,$Car.global_position)
-		bands = path.get("bands",Vector3.ZERO)
-	if room >= 2 and panel_portals[1].open > 0:
-		# The covered part still transmits via the outer doorway. Each path
-		# includes its area fraction in power, so combine the two in power.
-		var panel := AudioManager.portal_path(panel_portals,room,camera.global_position,0,$Car.global_position)
-		var through: Vector3 = panel.get("bands",Vector3.ZERO) * BANDS[material]
-		var power := bands*bands + through*through
-		bands = Vector3(sqrt(power.x),sqrt(power.y),sqrt(power.z))
-	car_hits = car_probe.update(AudioManager,get_world_3d().direct_space_state,$Car.get_emitter_id(),
-		0,camera.global_position,$Car.global_position,2,0.22,bands)
+			# Use the physical car position and velocity for Doppler.
+			car_hits = car_probe.update(AudioManager,get_world_3d().direct_space_state,$Car.get_emitter_id(),
+				0,camera.global_position,$Car.global_position,2,0.22,portals,room,0)
 
 func _stop_car() -> void:
 	if motor:

@@ -26,11 +26,18 @@
 | 0.7 前置 A（开发版） | 核心 commit `d24eaf6df9a863924f5d5f142a20a82fed77c56a` | macOS arm64 Godot 4.7.2，Dummy 44.1 kHz。Demo 与 macOS 导出应用均通过八场景切换和冒烟，覆盖[选择器作用域和单次输入](GODOT.md#对象预约与混音接口) |
 | 0.7 前置 B（开发版） | 核心 commit `3b499dbde38f26e6da3010f8cc36cc7bc0f5e2ad` | macOS arm64 Godot 4.7.2，Dummy 44.1 kHz。Demo 与 macOS 导出应用均通过冒烟和八场景切换，覆盖[日志过滤和独立订阅](GODOT.md#结构化日志)、导出失败保留数据以及场景重启时的会话隔离 |
 | 0.7 音乐与容器（开发版） | 核心 commit `11a1bbabb4918766a1a4b599e2432293f977fb7c` | Godot 4.7.2、macOS arm64、Dummy 44.1 kHz。[音乐与容器复测](#07-音乐与容器复测)覆盖 F9《夜航》的同步组、参数混合、段落、Stinger 和停止 |
+| 0.7 空间传播（开发版） | 核心 commit `e9e71b8f86e27c7b6c03537bee9ea9a54c2e3f74` | Godot 4.7.2、macOS arm64。CoreAudio 48 kHz 工程和 Dummy 44.1 kHz 导出包通过[空间传播复测](#07-空间传播复测) |
 
 - 适配器和核心的包版本暂时保留 `0.6.1`。开发版已更新游戏输入、混音、诊断和音乐接口。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
 - `7e55d82` 集成时的 Windows Release DLL SHA-256 为 `960abe2535630f5a8d8ff9ad25725755ceeead057e7bc36c45b9209e84665a41`。当时已对本地 ZIP 解包复测。
 - `cefaeec` 本地联调的 Windows Release DLL SHA-256 为 `b2f92563a6914c647a3c23e6f12fb89861e92af777b5514f8cdb116cddd88aaa`。
 - `5ea9c45` 本地联调的 Windows Release DLL SHA-256 为 `fc6382bfd1e76209e7ea5045128b07c9afec1abc931695f59dda05dfda99d17f`。构建、插件和 Demo 三处一致。Debug / Release 各 3 项单测通过，严格 Clippy、rustdoc、fmt 和 Rust 1.94.1 检查通过。四次冒烟均为 44100 Hz，丢命令、丢通知和流欠载为 0。本轮未生成发布包，未跑远程 CI、macOS CoreAudio、设备长测或实测 HRIR 听评。Windows 首次导入需注意[扩展清单](GODOT.md#方式-a使用-demo-工程)。
+
+### 0.7 空间传播复测
+
+按[本地 Git 缓存步骤](MIGRATION.md#依赖变化)锁定 `e9e71b8`。适配器 Release 默认 5 项、无默认特性 4 项测试，严格 Clippy、格式校验通过。CoreAudio 工程和已校验签名的 macOS Dummy 导出包均通过冒烟、九场景 3D 输入和参数面板回归。半开门与清晰射线的合成、两层材质串联和错误输入拒绝见[传播冒烟](../demo/scripts/smoke_test.gd)。
+
+F5 的电台和车辆使用同一[传播接口](GODOT.md#材质与过期)。以 `178918c` 的物理帧记录为基准，比较走廊三种关门材质、门边、走廊侧面、电台室、走廊开门、大厅和庭院。九次行车各 181 个物理帧，共 1,629 帧，遮挡数及三频段增益在日志精度内一致。对比的是传播目标，设备回调时序和输出波形没有做逐样本一致性断言。另在发车时开关三种门材质，完整关闭时中频透射峰值为木板 35%、厚墙 7%、薄帘 80%。本次未做 Windows 和 Linux 原生复测。
 
 ### 0.7 音乐与容器复测
 

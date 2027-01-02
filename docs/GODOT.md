@@ -1028,9 +1028,23 @@ manager.set_sidechain("Music", "SFX", -22, 4, true, 8, Vector3(8, 45, 120))
 
 ### 材质与过期
 
-为每个声源创建一个 [propagation.gd](../demo/scripts/propagation.gd) 实例，在物理帧调用 `update`。掩码只包括声学障碍。五条射线各自沿直线逐层乘上碰撞体的 `transmission` 元数据（Vector3 低中高频线性振幅，默认零）。每条射线最多查询四次，每个物体只计一次。当三个频段的透射都不超过绕射增益时，提前结束这条射线的检测。每条受阻射线按频段取直达透射和绕射中较强的一路，提交命中比例和受阻射线的平均增益。实例的 `gain` 保留上次成功提交时计入未遮挡射线后的三频段目标增益。
+[回声站](../demo/scenes/propagation.gd)给电台和汽车各建一个[检测器](../demo/scripts/propagation.gd)。Godot 在物理帧确定声源和监听者所在房间，提供门框几何、门扇相对关闭位置的位移、材质和五条射线的碰撞结果。掩码只包含声学障碍，同一条射线对每个碰撞体只记录一次。没有 `transmission` 元数据时按零透射处理。Kokoro 在控制端计算多层透射、门缝和门扇的面积、绕射、功率合并和表观位置。音频回调只消费带时间戳的三频段目标。
 
-也可以直接调用 `set_emitter_propagation(id, slot, frame, lifetime, blocked, transmission)`，frame 和 lifetime 均用引擎采样帧。示例 200 ms 失效，失效后 5 ms 回到无遮挡。与原遮挡接口共享时间戳。
+```gdscript
+var frame := AudioManager.audio_sample_position()
+var panels := [{"a":0, "b":1, "center":Vector3(0,0,-1), "extent":Vector3(1,2,0),
+    "open":1.0, "panel_offset":Vector3.RIGHT, "panel_transmission":Vector3(0.96,0.8,0.55)}]
+var rays := [PackedVector3Array([Vector3.ZERO]), PackedVector3Array()]
+var result := AudioManager.update_emitter_propagation(id,0,frame,9600,
+    panels,rays,0,Vector3.ZERO,1,Vector3(0,0,-2))
+if not result.is_empty():
+    print(result.gain, result.apparent)
+```
+
+- `update_emitter_propagation(id, slot, frame, lifetime, entries, rays, ear_room, ear, source_room, source)` 求解并提交一次。传入 1–32 条等权射线，每条为一个 `PackedVector3Array`。每次碰撞提供一个 Vector3，依次表示低、中、高频线性振幅，范围 0–1。空数组代表无遮挡，单条最多 `KokoroAudioManager.MAX_PROPAGATION_LAYERS` 层，当前为 4。
+- `entries` 使用下文的完整门框。滑门要同时提供 `panel_offset` 和 `panel_transmission`，基础透过功率 `open` 通常填 1。位移单位为米，沿门框平面内任一坐标轴，正负均可。零位移表示关门，达到门框宽度或高度时完全打开。核心沿主要房间路径对前四扇滑门分别求解开口和门扇几何，其余滑门按面积和材质近似。相同房间、没有门框或门户不连通时使用射线透射。
+- 返回字典中的 `hits` 为受阻射线数，`blocked` 为命中比例，`transmission` 为受阻射线的平均三带振幅，`gain` 还计入了未受阻射线。电台采用核心返回的 `apparent` 位置。汽车保留真实位置和速度，以便计算多普勒。`excess_seconds` 为额外绕行时间估计，不给干声插入延迟。输入或提交失败返回空字典，保留上次目标直到过期。
+- 在检测前用 `audio_sample_position()` 读取引擎采样帧。有效期也按采样帧计，Demo 设为 200 ms，过期后在 5 ms 内恢复无遮挡。已有最终结果的调用方可以直接使用 `set_emitter_propagation(id, slot, frame, lifetime, blocked, transmission)`。两种接口共享时间戳。
 
 ### 本机导出包复测
 
@@ -1076,7 +1090,7 @@ if AudioManager.set_bus_latency_compensation("Master", frames):
 
 `set_environments(rows)` 原子替换至多八个区域。每项包含 bus、center、extent、blend、send、priority。extent 是盒形半尺寸或 Vector3(半径,0,0)。返回来自定位声源在直达路径遮挡前的单声道汇合。玩家静音应通过直达和返回共同的父总线控制。传空数组平滑撤销环境发送。
 
-`portal_path(entries, ear_room, ear, source_room, source)` 最多接收 32 个门。每项包含两侧整数房间号 a 和 b、中心 center、恰有一个分量为零的半尺寸 extent、0–1 透过功率 `open`。开度可使用整数或浮点数，`1` 和 `1.0` 均表示完全打开。无通路或输入错误返回空字典。F5 的电台示例用 apparent、bands 和 excess_seconds 中的方向、三带振幅和绕行时间近似门口绕射。射线受阻时才使用，关门后回到真实声源的材质透射。汽车经过时还会计算[穿过门扇的路径](#球面定位与汽车多普勒)。额外路程未作为干声延迟。门洞更新在物理线程进行，门静止时按移动状态降低查询频率。
+`portal_path(entries, ear_room, ear, source_room, source)` 只查询固定矩形开口的路径，最多 32 个。每项包含两侧整数房间号 a 和 b、中心 center、恰有一个分量为零的半尺寸 extent、0–1 透过功率 `open`。开度可使用整数或浮点数。返回 hops、distance、apparent、bands 和 excess_seconds。无通路、输入错误或带门扇字段时返回空字典。含滑门的场景应使用[材质与过期](#材质与过期)中的联合求解接口。
 
 `bake_room(size, source, ear, surfaces, order, rate)` 在控制端返回纯湿立体声交错样本。位置相对房间最小角，面系数依次为 −X、+X、−Y、+Y、−Z、+Z，阶数 1–12。失败返回空数组。加载时调用一次即可。
 
