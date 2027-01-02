@@ -774,7 +774,7 @@ static func peak_over_window(tree: SceneTree, manager: KokoroAudioManager, bus: 
 
 func _check_music(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	var setup := preload("res://scripts/kokoro_audio_setup.gd").new()
-	if not setup.add_music_layers(manager):
+	if not setup.add_score(manager):
 		return false
 	var owner := manager.create_audio_object()
 	var recorder := manager.subscribe_trace(128)
@@ -782,27 +782,27 @@ func _check_music(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	var start := int(manager.stats().sample_position) + roundi(rate * 0.2)
 	var tempo := [{"beat": 0, "bpm": 600, "beats_per_bar": 4}, {"beat": 3, "bpm": 480, "beats_per_bar": 4}]
 	var stems := manager.post_music(owner, start, tempo, {
-		"role": "segment", "grid": "beat", "at": start, "tracks": setup.music_tracks()})
+		"role": "segment", "grid": "beat", "at": start, "tracks": setup.score_tracks()})
 	if stems.is_empty() or stems.children.size() != 2 or stems.target_sample != start:
 		return false
 	var parent: int = stems.parent_id
-	if not manager.set_instance_parameter(parent, "MusicEnergy", 0.5):
+	if not manager.set_instance_parameter(parent, "Drums", 0.5):
 		return false
 	var hit := manager.schedule_music(parent, {
-		"role": "stinger", "grid": "beat", "at": start + 1, "tracks": [{"event": "Layer.Chime"}]})
+		"role": "stinger", "grid": "beat", "at": start + 1, "tracks": [{"event": "Score.Chime"}]})
 	var next := manager.schedule_music(parent, {
 		"role": "segment", "grid": "bar", "at": start + 1, "crossfade_frames": 256,
-		"tracks": [{"event": "Layer.Fire"}]})
+		"tracks": [{"event": "Score.Chase"}]})
 	var pending := manager.schedule_music(parent, {
-		"role": "layer", "grid": "exact", "at": start + 5 * rate, "tracks": setup.music_tracks()})
+		"role": "layer", "grid": "exact", "at": start + 5 * rate, "tracks": setup.score_tracks()})
 	if hit.is_empty() or next.is_empty() or pending.is_empty():
 		return false
 	if hit.target_sample != start + roundi(rate * 0.1) or next.target_sample != start + roundi(rate * 0.425):
 		return false
-	# Hold just one stem past both deadlines. Neither stem may replace the fire.
+	# Hold just one stem past both deadlines. Neither stem may replace the playing melody.
 	var blocked := manager.schedule_music(parent, {
 		"role": "segment", "grid": "beat", "at": next.target_sample + 1, "retries": 1,
-		"tracks": [{"event": "Layer.Creek"}, {"event": "Layer.Fire"}]})
+		"tracks": [{"event": "Score.Drums"}, {"event": "Score.Chase"}]})
 	if blocked.is_empty():
 		return false
 	manager.pause(blocked.children[1].voice)

@@ -33,6 +33,11 @@ func _draw() -> void:
 			draw_circle(Vector2(4, 18), 4, tint)
 			for r in [12, 21, 30]:
 				draw_arc(Vector2(4, 18), r, -0.58, 0.58, 28, tint, 2.4, true)
+		8:
+			draw_polyline(PackedVector2Array([Vector2(11, 27), Vector2(11, 7), Vector2(32, 3), Vector2(32, 23)]), tint, 3, true)
+			draw_line(Vector2(11, 12), Vector2(32, 8), tint, 2.5, true)
+			for point in [Vector2(6, 28), Vector2(27, 24)]:
+				draw_circle(point, 6, tint, true, -1, true)
 		_:
 			var bars := [6, 18, 34, 14, 26, 12, 6] if kind < 0 else [10, 24, 15, 30, 18, 9, 22]
 			for i in bars.size():

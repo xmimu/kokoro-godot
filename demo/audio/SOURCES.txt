@@ -34,3 +34,9 @@ https://freesound.org/people/SamsterBirdies/sounds/369867/
 
 引擎  ·  Synth Car Engine Loop 1_1 by Joao_Janz
 https://freesound.org/people/Joao_Janz/sounds/482664/
+
+交互音乐  /  《夜航》 Night Flight
+专为 Kokoro Demo 使用 OpenAI Sound 生成的器乐素材，独立于上方的 Freesound CC0 音效。
+合成器旋律与贝斯、电子鼓、铃音分别生成，选段后对齐至 120 BPM，调整电平并处理循环接缝和尾音。
+night_cruise.wav  ·  A 段「巡航」       night_chase.wav  ·  B 段「追光」
+night_drums.wav  ·  独立鼓轨             night_chime.wav  ·  节拍铃音

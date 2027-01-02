@@ -25,7 +25,7 @@
 | 0.6.1 | 核心 commit `a00072c5b940a5b6c6e934a4c9fcc4a003049048` | [v0.6.1](https://github.com/xmimu/kokoro-godot/releases/tag/v0.6.1) 修复解码、流式欠载、声部准入和滤波。适配器使用原生单槽播放器，并验证启动失败回滚和运行时内存预算。 |
 | 0.7 前置 A（开发版） | 核心 commit `d24eaf6df9a863924f5d5f142a20a82fed77c56a` | macOS arm64 Godot 4.7.2，Dummy 44.1 kHz。Demo 与 macOS 导出应用均通过八场景切换和冒烟，覆盖[选择器作用域和单次输入](GODOT.md#对象预约与混音接口) |
 | 0.7 前置 B（开发版） | 核心 commit `3b499dbde38f26e6da3010f8cc36cc7bc0f5e2ad` | macOS arm64 Godot 4.7.2，Dummy 44.1 kHz。Demo 与 macOS 导出应用均通过冒烟和八场景切换，覆盖[日志过滤和独立订阅](GODOT.md#结构化日志)、导出失败保留数据以及场景重启时的会话隔离 |
-| 0.7 音乐与容器（开发版） | 核心 commit `11a1bbabb4918766a1a4b599e2432293f977fb7c` | Godot 4.7.2、macOS arm64、Dummy 44.1 kHz。[音乐与容器复测](#07-音乐与容器复测)覆盖同步组、参数混合、段落、Stinger 和停止 |
+| 0.7 音乐与容器（开发版） | 核心 commit `11a1bbabb4918766a1a4b599e2432293f977fb7c` | Godot 4.7.2、macOS arm64、Dummy 44.1 kHz。[音乐与容器复测](#07-音乐与容器复测)覆盖 F9《夜航》的同步组、参数混合、段落、Stinger 和停止 |
 
 - 适配器和核心的包版本暂时保留 `0.6.1`。开发版已更新游戏输入、混音、诊断和音乐接口。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
 - `7e55d82` 集成时的 Windows Release DLL SHA-256 为 `960abe2535630f5a8d8ff9ad25725755ceeead057e7bc36c45b9209e84665a41`。当时已对本地 ZIP 解包复测。
@@ -37,7 +37,8 @@
 按[本地 Git 缓存步骤](MIGRATION.md#依赖变化)固定核心 `11a1bba`，Rust 1.98.0 离线锁定构建。适配器 Release 默认 5 项、无默认特性 4 项测试通过，格式、全特性全目标严格 Clippy 和严格 rustdoc 通过。使用 Godot 4.7.2 的临时 Demo 副本和本地 macOS Release 导出应用，扩展为 arm64。两者均用 Dummy 44.1 kHz 执行 `--smoke-test` 和 `--scene-test`。
 
 - [冒烟](../demo/scripts/smoke_test.gd)用 600 → 480 BPM 的短测试网格，在第 3 拍变速。以双轨起点为基准，提示音和新段落分别在 +4410、+18743 帧启动。对照父子实例、Voice、同步组和三个帧字段。故意暂停新段落的一轨，整组延期一次后以 NotReady 拒播，现有段落继续。停止父实例后，另两条未来轨道均收到 Stopped 并进入 Cancelled。
-- [场景切换](../demo/tests/scene_test.gd)在 F1 中通过 G 启动多轨，J 与 Q 预约后直接切场景，检查新引擎没有旧播放。覆盖八个场景及返回菜单。导出包保留音效来源和 Viking v2 T 声明，本地签名通过 `codesign --verify --deep --strict`。
+- [九场景切换](../demo/tests/scene_test.gd)覆盖 F9 [《夜航》](GODOT.md#音乐与容器)的实际素材。两条推子归零时输出静音，两个实声继续推进。恢复旋律和鼓组后预约铃音和 B 段。Dummy 44.1 kHz 下，Demo 和导出应用实测 A 段、铃音和 B 段分别在第 9388、53488、97588 帧起播。停止父实例会取消两条预约轨道。重播后带着预约切回 F1，检查播放隔离。
+- 另在临时 Demo 使用 CoreAudio 48 kHz 通过九场景回归，三次起播分别在第 6784、54784、102784 帧。图形窗口使用 Dummy，检查菜单、播放头、量化标记并录取混音试听。导出包保留四个 `night_*.wav`、素材来源和 Viking v2 T 声明，本地签名通过 `codesign --verify --deep --strict`。
 - 未发布、未公证，未跑 CoreAudio 实机听评、其他平台或长时间设备测试。远程 CI 需先能获取对应的核心 Git 对象。
 
 ### 0.7 日志与订阅复测
@@ -130,7 +131,7 @@ addons/kokoro/
 ```
 
 - 动态库由目标平台分别构建。macOS 分发建议合并为 universal 二进制并按需签名和公证。
-- 默认动态库包含 [Viking v2 T](GODOT.md#内置-viking-v2-t)。构建脚本在同步前检查数据集 DOI 和许可链接。保留 `THIRD_PARTY_NOTICES.txt`，将其内容加入产品第三方声明，或通过 `AudioManager.builtin_hrtf_notice()` 展示相同内容。导出 Demo 后运行 `-- --scene-test` 检查八个场景能否切换，再运行 `-- --smoke-test` 核对 PCK 中的文件。按 `C` 可查看全文。
+- 默认动态库包含 [Viking v2 T](GODOT.md#内置-viking-v2-t)。构建脚本在同步前检查数据集 DOI 和许可链接。保留 `THIRD_PARTY_NOTICES.txt`，将其内容加入产品第三方声明，或通过 `AudioManager.builtin_hrtf_notice()` 展示相同内容。导出 Demo 后运行 `-- --scene-test` 检查九个场景能否切换，再运行 `-- --smoke-test` 核对 PCK 中的文件。按 `C` 可查看全文。
 - 用发布提交中的 `demo/`、同一份插件和 `demo/LICENSE.txt` 生成独立的 Demo ZIP。预置 `demo/.godot/extension_list.cfg`，内容为 `res://addons/kokoro/kokoro.gdextension`。
 - 发布时附上覆盖两个 ZIP 的 `SHA256SUMS`。在干净目录解压，分别验证插件和 Demo 的首次导入与冒烟测试。
 - 面向 Godot Asset Library 发布时，将 `addons/kokoro/` 作为 zip 的根目录结构打包。

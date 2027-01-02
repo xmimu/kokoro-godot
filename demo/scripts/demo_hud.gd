@@ -5,7 +5,7 @@ signal action(key: Key)
 
 const MENU := "res://main.tscn"
 const SCENES := [
-	{"id": "playback", "title": "流式播放", "detail": "多轨混合与段落切换", "color": Color("6ce5c5"), "tab": "播放"},
+	{"id": "playback", "title": "流式播放", "detail": "海浪循环与随机音效", "color": Color("6ce5c5"), "tab": "播放"},
 	{"id": "spatial", "title": "空间定位", "detail": "移动、双耳与 HRTF", "color": Color("82c9ff"), "tab": "空间"},
 	{"id": "objects", "title": "对象与实例", "detail": "材质、参数与追踪", "color": Color("ffa983"), "tab": "对象"},
 	{"id": "mix", "title": "动态混音", "detail": "水下、压缩与闪避", "color": Color("bdabff"), "tab": "混音"},
@@ -13,6 +13,7 @@ const SCENES := [
 	{"id": "voices", "title": "声部管理", "detail": "虚拟化与半径限制", "color": Color("ee99ca"), "tab": "声部"},
 	{"id": "emission", "title": "指向与空气吸收", "detail": "朝向、距离与频带损耗", "color": Color("84d6e4"), "tab": "指向"},
 	{"id": "snapshots", "title": "战斗与暂停", "detail": "听背景声与音效如何让位", "color": Color("f8b792"), "tab": "战斗"},
+	{"id": "score", "title": "交互音乐", "detail": "《夜航》分轨与段落切换", "color": Color("94e6ff"), "tab": "音乐"},
 ]
 const BG := Color("0c111c")
 const PANEL := Color("172132")
@@ -45,7 +46,7 @@ func build(scene_path: String) -> void:
 	for i in SCENES.size():
 		if scene_path == path(i):
 			scene_index = i
-			compact = SCENES[i].id in ["propagation","spatial"]
+			compact = SCENES[i].id in ["propagation", "spatial", "score"]
 			accent = SCENES[i].color
 	if scene_index < 0:
 		_build_menu()
@@ -54,7 +55,7 @@ func build(scene_path: String) -> void:
 	_block(self, Rect2(0, 492, 960, 48), BG)
 	_block(self, Rect2(0, 492, 960, 1), LINE)
 	if scene_index < 0:
-		_label(self, "测试中按 F1 – F8 切换场景，按 Esc 返回菜单", Rect2(32, 493, 390, 46), 14, SUB)
+		_label(self, "测试中按 F1 – F9 切换场景，按 Esc 返回菜单", Rect2(32, 493, 390, 46), 14, SUB)
 	else:
 		stats = _label(self, "", Rect2(32, 493, 390, 46), 14, SUB)
 	_label(self, "总音量", Rect2(427, 492, 56, 48), 15)
@@ -77,7 +78,7 @@ func build(scene_path: String) -> void:
 	volume_value.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	volume_value.text = _volume_text()
 	volume.value_changed.connect(_volume_changed)
-	_button(self, "C    Viking v2 T · 音效署名", Rect2(735, 500, 193, 32), _show_credits, 14)
+	_button(self, "C    音乐与音效署名", Rect2(735, 500, 193, 32), _show_credits, 14)
 
 func _volume_text() -> String:
 	return "静音" if volume.value == 0 else "%d%%" % int(volume.value)
@@ -95,29 +96,29 @@ func _build_menu() -> void:
 	add_child(mark)
 	_label(self, "KOKORO     /     AUDIO LAB", Rect2(78, 23, 424, 32), 16, MINT)
 	_label(self, "选择测试场景", Rect2(32, 62, 480, 52), 32)
-	_label(self, "点击卡片或按功能键  F1 – F8", Rect2(620, 73, 308, 38), 16, SUB).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_label(self, "点击卡片或按功能键  F1 – F9", Rect2(620, 73, 308, 38), 16, SUB).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	for i in SCENES.size():
 		var entry: Dictionary = SCENES[i]
 		var color: Color = entry.color
-		var rect := Rect2(32 + (i % 4) * 227, 136 + (i / 4) * 174, 215, 158)
+		var rect := Rect2(32 + (i % 3) * 303, 128 + (i / 3) * 119, 290, 106)
 		var card := _button(self, "", rect, _switch.bind(i), 16, color)
 		card.name = entry.id
 		var icon := preload("res://scripts/scene_icon.gd").new()
 		icon.kind = i
 		icon.tint = color
-		icon.position = Vector2(22, 19)
+		icon.position = Vector2(17, 34)
 		card.add_child(icon)
-		_label(card, "0%d" % (i + 1), Rect2(170, 18, 36, 32), 18, color)
-		_label(card, entry.title, Rect2(20, 68, 183, 40), 22)
-		_label(card, entry.detail, Rect2(20, 108, 185, 30), 15, SUB)
+		_label(card, "F%d" % (i + 1), Rect2(245, 18, 40, 32), 16, color)
+		_label(card, entry.title, Rect2(68, 14, 174, 40), 21)
+		_label(card, entry.detail, Rect2(68, 55, 214, 30), 15, SUB)
 
 func _build_header() -> void:
 	_block(self, Rect2(0, 0, 960, 74), BG)
 	_button(self, "Esc    返回菜单", Rect2(32, 18, 144, 38), _switch.bind(-1))
-	_label(self, SCENES[scene_index].title, Rect2(196, 13, 190, 48), 23, accent)
+	_label(self, SCENES[scene_index].title, Rect2(190, 13, 162, 48), 22, accent)
 	for i in SCENES.size():
 		var title := "F%d %s" % [i + 1, SCENES[i].tab]
-		var tab := _button(self, title, Rect2(382 + i * 69, 18, 63, 38), _switch.bind(i), 13, SCENES[i].color)
+		var tab := _button(self, title, Rect2(356 + i * 64, 18, 60, 38), _switch.bind(i), 13, SCENES[i].color)
 		tab.tooltip_text = SCENES[i].title
 		if i == scene_index:
 			tab.add_theme_stylebox_override("normal", _style(accent.darkened(0.74), accent))
@@ -148,10 +149,10 @@ func configure(hint: String, keys: Dictionary) -> void:
 
 func refresh(summary: String, values: Dictionary) -> void:
 	status.text = summary
-	stats.text = "%d Hz   实声 %d   虚拟 %d   播放 %d   抢占 %d   峰值 %.2f   %.1fs" % [
+	stats.text = "%d Hz  实声 %d  虚拟 %d  播放 %d  抢占 %d  峰值 %.2f" % [
 		values.get("sample_rate", 0), values.get("real_voices", 0), values.get("virtual_voices", 0),
 		values.get("total_plays", 0), values.get("stolen_voices", 0),
-		values.get("master_peak", 0.0), values.get("audio_time_seconds", 0.0)]
+		values.get("master_peak", 0.0)]
 
 func _input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed or event.echo or event.is_command_or_control_pressed() or event.alt_pressed:

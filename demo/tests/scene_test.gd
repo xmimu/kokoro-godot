@@ -24,9 +24,9 @@ func _ready() -> void:
 	_key(KEY_ESCAPE)
 	_check(await _at(-1), "credits consume shortcuts and Esc")
 	# Exercise a mouse click on a menu card and a control, then keyboard navigation.
-	_click(Vector2(150, 224))
+	_click(Vector2(150, 178))
 	if await _at(0):
-		_click(Vector2(85, 403))
+		_click(Vector2(85, 425))
 		await get_tree().create_timer(0.2).timeout
 		_check(AudioManager.stats().active_voices == 1, "click starts streaming surf")
 		_click(Vector2(486,515))
@@ -36,13 +36,6 @@ func _ready() -> void:
 		_key(KEY_E)
 		_key(KEY_SPACE)
 		_check(get_tree().current_scene.muted and get_tree().current_scene.automatic, "playback controls")
-		_key(KEY_G)
-		await get_tree().create_timer(0.35).timeout
-		var playback = get_tree().current_scene
-		_check(playback.parent > 0 and AudioManager.instance_status(playback.parent).get("state") == "Playing", "synchronized ambience")
-		_key(KEY_J)
-		_key(KEY_Q)
-		_check(not playback.next_segment.is_empty(), "bar transition scheduled before scene exit")
 	if await _go(KEY_F2, 1):
 		_key(KEY_B)
 		_key(KEY_R)
@@ -239,7 +232,9 @@ func _ready() -> void:
 		var levels := AudioManager.stats()
 		print("[SCENES] LUFS=", levels.momentary_lufs, " TP=", levels.true_peak)
 		_check(levels.momentary_lufs > -90 and levels.true_peak > 0, "live levels")
-	_click(Vector2(424, 36))
+	if await _go(KEY_F9, 8):
+		_check(await _score() == true, "complete the F9 controls and restart test")
+	_click(Vector2(382, 36))
 	if await _at(0):
 		_check(not get_tree().current_scene.muted and not get_tree().current_scene.automatic, "re-entry resets state")
 		_key(KEY_R)
@@ -264,6 +259,50 @@ func _ready() -> void:
 	_check(AudioManager.get_child_count(true) == 0, "players retired")
 	print("[SCENES] RESULT: ", "PASS" if ok else "FAIL")
 	get_tree().quit(0 if ok else 1)
+
+func _score() -> bool:
+	var score = get_tree().current_scene
+	var rate := int(AudioManager.stats().sample_rate)
+	var start: int = score.segment_start
+	_check(start >= 0 and score.display.section == 0 and AudioManager.bus_meter("Music").peak > 0,
+		"F9 starts the two stems of Night Flight")
+	for wave in score.display.waves:
+		_check(Array(wave).max() > 0.05, "nonempty waveform in exported project")
+	_key(KEY_E)
+	_click(Vector2(51, 244))
+	await get_tree().create_timer(0.18).timeout
+	_check(AudioManager.bus_meter("Music").peak < 0.0001 and AudioManager.stats().real_voices == 2,
+		"zero faders keep both stems on the clock")
+	_click(Vector2(222, 244))
+	_check(await Probe.peak_over_window(get_tree(), AudioManager, "Music", 0.15) > 0.01, "solo synth")
+	_key(KEY_E)
+	_check(score.display.faders[1].value == 100, "restore drums")
+	_key(KEY_J)
+	_key(KEY_Q)
+	if not _check(not score.hit.is_empty() and not score.next_segment.is_empty(), "queue chime and section B"):
+		return false
+	var bell: int = score.hit.target_sample
+	var target: int = score.next_segment.target_sample
+	_check((bell - start) % (rate / 2) == 0 and (target - start) % (rate * 2) == 0, "120 BPM grid")
+	await get_tree().create_timer(2.5).timeout
+	print("[SCENES] Night Flight A=", start, " chime=", score.chime_start, " B=", score.segment_start)
+	_check(score.chime_start == bell and score.segment_start == target and score.display.section == 1,
+		"chime on beat and B on bar")
+	_key(KEY_Q)
+	if _check(not score.next_segment.is_empty(), "schedule A before stop"):
+		var children: Array = score.next_segment.children
+		_key(KEY_G)
+		await get_tree().create_timer(0.2).timeout
+		for track in children:
+			_check(AudioManager.instance_status(track.instance).get("state") == "Cancelled", "stop cancels both tracks")
+		_check(AudioManager.stats().active_voices == 0, "score stopped")
+		_key(KEY_G)
+		await get_tree().create_timer(0.35).timeout
+		_check(score.display.section == 0 and score.segment_start > target, "restart from A")
+		_key(KEY_Q)
+		_key(KEY_J)
+		return not score.next_segment.is_empty() and not score.hit.is_empty()
+	return false
 
 func _key(key: Key) -> void:
 	var event := InputEventKey.new()
@@ -296,6 +335,11 @@ func _at(index: int) -> bool:
 	var state := AudioManager.stats()
 	if index < 0:
 		return _check(state.is_empty(), "menu released runtime")
+	if Hud.SCENES[index].id == "score":
+		await get_tree().create_timer(0.35).timeout
+		state = AudioManager.stats()
+		return _check(state.real_voices == 2 and state.total_plays == 2 and state.stream_underruns == 0
+			and AudioManager.get_child_count(true) == 1, "fresh music session")
 	if index == 4:
 		for retry in 30:
 			if state.binaural_voice_limit > 0:

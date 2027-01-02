@@ -395,17 +395,17 @@ func _on_shoot() -> void:
 
 ### 共享总音量
 
-菜单和八个场景的底栏共用一份音量设置。拖动滑条，或按减号 / 加号调节，每次 5 个百分点。F5 捕获鼠标时按 Tab 释放，也可以直接用键盘。首次为 60%，0% 时只静音输出，声部、时钟和电平表继续运行。停止调整约 300 ms 后写入 `user://demo-volume.cfg`，关闭时也会保存未写入的值。自动场景、压力和冒烟测试跳过用户偏好并保留独立的输出衰减。
+菜单和九个场景的底栏共用一份音量设置。拖动滑条，或按减号 / 加号调节，每次 5 个百分点。F5 捕获鼠标时按 Tab 释放，也可以直接用键盘。首次为 60%，0% 时只静音输出，声部、时钟和电平表继续运行。停止调整约 300 ms 后写入 `user://demo-volume.cfg`，关闭时也会保存未写入的值。自动场景、压力和冒烟测试跳过用户偏好并保留独立的输出衰减。
 
 滑条控制当前 Demo 的 Godot Master 输出，线性增益为百分比的小数值平方，60% 对应约 −8.87 dB。Kokoro 的总线表、LUFS、真峰值、侧链和限幅器均位于这一控制之前。F8 的 V 只控制 Music 总线，快照和切换场景不会重置全局滑条。
 
 ### 选择测试场景
 
-运行 `godot --path demo` 进入 [主菜单](../demo/main.tscn)。菜单静音。点击卡片或按 `F1–F8` 或数字键 `1–8` 进入对应功能。测试中点击顶部标签或按 `F1–F8` 可直接切换，`Esc` 返回主菜单。使用媒体键的键盘可能需要同时按住 Fn。所有操作都有可点击的按钮。
+运行 `godot --path demo` 进入 [主菜单](../demo/main.tscn)。菜单静音。点击卡片或按 `F1–F9` 或数字键 `1–9` 进入对应功能。测试中点击顶部标签或按 `F1–F9` 可直接切换，`Esc` 返回主菜单。使用媒体键的键盘可能需要同时按住 Fn。所有操作都有可点击的按钮。
 
 | 菜单键 / 快捷键 | 独立场景 | 操作 |
 | --- | --- | --- |
-| 1 / F1 | [流式播放](../demo/scenes/playback.tscn) | `R` 播放或从头重播流式循环，`Space` 播放随机音效，`M` 静音或恢复背景总线，`E` 切换自动增益，`G` 启停[同步双轨](#音乐与容器)，`Q` 切换段落，`J` 预约提示音 |
+| 1 / F1 | [流式播放](../demo/scenes/playback.tscn) | `R` 播放或从头重播流式循环，`Space` 播放随机音效，`M` 静音或恢复背景总线，`E` 切换自动增益 |
 | 2 / F2 | [空间定位](../demo/scenes/spatial.tscn) | `F` 单次、`R` 连续试听流水，`T` 切换水平、纵向和随机球面，`P` 暂停或恢复移动。`B` 启用 Viking v2 T（44.1 / 48 kHz，其他采样率回退到参数模型），`H` 关闭双耳或开启参数模型 |
 | 3 / F3 | [对象与实例](../demo/scenes/objects.tscn) | `1` / `2` 播放 A / B 脚步，`3` 换 A 的材质，`4` 调速度，`5` 开关循环，`6` 切换实例覆盖，`7` 清除覆盖，`8` 改重要性，`X` 销毁或重建 A，`T` 导出同帧脚步追踪 |
 | 4 / F4 | [动态混音](../demo/scenes/mix.tscn) | `R` 播放海浪，`Space` 触发音效，`D` 切换闪避、压缩、旁路，`P` 切换峰值或 RMS 检测，`U` 设置或清除水下参数 `Depth` |
@@ -413,8 +413,9 @@ func _on_shoot() -> void:
 | 6 / F6 | [声部管理](../demo/scenes/voices.tscn) | `R` 播放海浪，`V` 强制虚拟化或恢复，`G` 开关三个相邻的 Garden 循环，观察半径限制和实声数 |
 | 7 / F7 | [指向与空气吸收](../demo/scenes/emission.tscn) | `R` 循环，`T` 在 0–180° 间按 45° 旋转，`D` 在定向和全向间切换，`A` 开关空气吸收，`M` 在 5、10、20 米间切换 |
 | 8 / F8 | [战斗与暂停](../demo/scenes/snapshots.tscn) | R 播放，空格开火，A 切战斗混音，P 叠加或撤销暂停混音，W 调战斗权重，V 调玩家背景音量，B 旁路或恢复主输出真峰值限幅器。观察分轨和主输出响度、真峰值 |
+| 9 / F9 | [交互音乐](../demo/scenes/score.tscn) | 自动播放《夜航》。推子调节合成器和鼓组，E 开关鼓组，Q 按小节换段，J 按拍插入铃音，G 启停整组。详见[音乐与容器](#音乐与容器) |
 
-各场景按 `L` 停止全部声音。菜单和测试场景都能按 `C` 查看完整 HRTF 署名及音效来源，弹窗可滚动、复制。弹窗打开时按 `C` 或 `Esc` 先关闭弹窗。播放、混音和声部场景中的两排柱形图采样自 Music、SFX 总线的峰值表，数值为当前峰值。
+各场景按 `L` 停止全部声音。菜单和测试场景都能按 `C` 查看完整 HRTF 署名、音乐及音效来源，弹窗可滚动、复制。弹窗打开时按 `C` 或 `Esc` 先关闭弹窗。播放、混音和声部场景中的两排柱形图采样自 Music、SFX 总线的峰值表，数值为当前峰值。
 
 可以在编辑器中单独运行表中任意场景，也可从命令行直达，例如 `godot --path demo res://scenes/propagation.tscn`。[场景基类](../demo/scripts/test_scene.gd) 在发声节点就绪前启动引擎，退出场景时关闭。重新进入时场景内的推子、参数、追踪、声部、效果和统计都回到初始状态。[音频配置脚本](../demo/scripts/kokoro_audio_setup.gd) 按功能注册事件。只有混音场景和综合冒烟测试配置完整的效果链。
 
@@ -425,7 +426,7 @@ godot --headless --path demo --max-fps 60 --quit-after 2400 -- --scene-test
 godot --display-driver headless --audio-driver CoreAudio --path demo --max-fps 60 --quit-after 2400 -- --scene-test
 ```
 
-[测试脚本](../demo/tests/scene_test.gd) 通过视口发送鼠标和键盘输入，覆盖菜单、功能键、弹窗、场景内数字键、带活动声音和待执行追踪的切换、静音后重新进入、开关门、穿越三个室内区域和返回庭院、声部回收、EQ 参数与旁路、指向和空气吸收。F7 每次等待切换稳定后再取 450 ms 内的 SFX 总线峰值，对比正面、背面、全向和开启空气吸收后的 20 米输出。检查进程正常退出且日志含 `[SCENES] RESULT: PASS`，没有脚本错误、panic 或对象泄漏。`--quit-after` 用于限制运行时长，直接强制退出活跃的播放场景会跳过正常的关闭等待。
+[测试脚本](../demo/tests/scene_test.gd) 通过视口发送鼠标和键盘输入，覆盖菜单、功能键、弹窗、场景内数字键、带活动声音和待执行追踪的切换、静音后重新进入、开关门、穿越三个室内区域和返回庭院、声部回收、EQ 参数与旁路、指向和空气吸收。F7 每次等待切换稳定后再取 450 ms 内的 SFX 总线峰值，对比正面、背面、全向和开启空气吸收后的 20 米输出。F9 检查双轨播放、静音时的声部保留、节拍与小节起播帧、段落预约取消及重播。检查进程正常退出且日志含 `[SCENES] RESULT: PASS`，没有脚本错误、panic 或对象泄漏。`--quit-after` 用于限制运行时长，直接强制退出活跃的播放场景会跳过正常的关闭等待。
 
 综合验收由 [独立测试场景](../demo/tests/smoke.tscn) 运行，压力测试通过 `--hrtf-pressure` 直接调用探针。两者均不需要在菜单里选场景。
 
@@ -478,6 +479,7 @@ Kokoro: engine started at 44100 Hz, 2 ch
 6. 按 `F6`，以 `R`、`V` 验证虚拟化及恢复，再按 `G` 观察组内最多两个实声。按 `L` 后实声与虚拟声部均回到 0。按 `Esc` 返回菜单，重新进入后计数清零。
 7. 按 `F7`，以 `R` 启动声源，连按四次 `T` 将其转至背面。用 `D` 恢复全向，打开 `A`，按两次 `M` 移到 20 米，切换 `A` 对比高频。
 8. 按 `F8`，用 R 播放，A 进入战斗，P 暂停再继续，听海浪是否回到战斗时的音量。
+9. 按 `F9`，听合成器和鼓组同步播放。关掉鼓组听旋律，再恢复鼓组并将合成器推子拉到零，单听鼓点。恢复合成器，按 Q 观察橙色虚线和倒计时，在小节线上听旋律切换。按 J 试听铃音。再次按 Q，切换前按 G 停止，确认没有延迟起播。
 
 ### 导出验证（已完成）
 
@@ -861,28 +863,26 @@ Demo 另用六方向合成脉冲测试外部加载接口。安装核心的 `tool
 
 ### 音乐与容器
 
-[播放场景](../demo/scenes/playback.gd)的 G 键一次提交海浪和溪流。E 键让 `MusicEnergy` 在 0–1 间变化，两条轨道用方向相反的 Blend 混合。Q 键在小节线交叉淡化 350 ms，来回切换双轨与篝火。J 键在拍点插入一次提示音。再次按 G 停止整个父实例，R 键的单轨播放器保持独立。事件定义见[音效设置](../demo/scripts/kokoro_audio_setup.gd)。
+[F9 交互音乐](../demo/scenes/score.gd)播放原创器乐曲《夜航》。音乐为 120 BPM、4/4 拍，A 段「巡航」采用疏朗的合成器旋律，B 段「追光」换成快速琶音。每段的合成器与贝斯合录成一条流式轨，鼓组为独立常驻轨，三份循环都长 8 秒。两条轨道用同一个同步组起播，分别用 `Synth` 和 `Drums` 控制 Blend。推子调到零后，轨道仍跟随节拍推进。按 E 可关闭鼓组并恢复此前的推子位置。
+
+按 Q 预约另一段，预留 120 ms 准备时间，在第一个可用的小节线做 125 ms 交叉淡化。预读没赶上时允许整组推迟一个小节。按 J 在第一个可用拍点加入短铃音。按 G 停止父实例和所有预约，再次按 G 从 A 段开始。[波形与拍位](../demo/scripts/score_display.gd)使用素材的双声道电平、实际起播帧和引擎采样时钟。白线为播放位置，橙色虚线为预约换段位置。
 
 ```gdscript
-# 假设已注册 Layer.Surf、Layer.Creek 和 Layer.Chime。
+# 在已启动的 Demo 会话中注册《夜航》并预约一段铃音。
+var setup := preload("res://scripts/kokoro_audio_setup.gd").new()
+if not setup.add_score(AudioManager):
+    return
 var actor := AudioManager.create_audio_object()
-var start := int(AudioManager.stats().sample_position) + roundi(AudioServer.get_mix_rate() * 0.2)
-var tempo := [
-    {"beat": 0, "bpm": 123, "beats_per_bar": 4},
-    {"beat": 7, "bpm": 137, "beats_per_bar": 4},
-]
+var start := int(AudioManager.stats().sample_position) + roundi(AudioServer.get_mix_rate() * 0.12)
+var tempo := [{"beat": 0, "bpm": 120, "beats_per_bar": 4}]
 var group := AudioManager.post_music(actor, start, tempo, {
-    "at": start, "grid": "beat", "retries": 1, "role": "segment",
-    "tracks": [
-        {"event": "Layer.Surf", "parameter": "MusicEnergy", "silent_at": 1, "full_at": 0},
-        {"event": "Layer.Creek", "parameter": "MusicEnergy", "silent_at": 0, "full_at": 1},
-    ],
+    "at": start, "grid": "bar", "role": "segment", "tracks": setup.score_tracks(),
 })
 if not group.is_empty():
-    AudioManager.set_instance_parameter(group.parent_id, "MusicEnergy", 0.4)
+    AudioManager.set_instance_parameter(group.parent_id, "Drums", 0.4)
     var hit := AudioManager.schedule_music(group.parent_id, {
         "at": start + 1, "grid": "beat", "role": "stinger",
-        "tracks": [{"event": "Layer.Chime", "gain": 0.6}],
+        "tracks": [{"event": "Score.Chime"}],
     })
     print(group.children, hit)
     # 离开时调用 AudioManager.stop_instance(group.parent_id) 或销毁 actor。
@@ -1055,18 +1055,19 @@ F5 的 V 在公路两端交替发车。速度 27.78 m/s，约 100 km/h，每次�
 
 ### 音效与环境录音
 
-[Freesound 素材表](../demo/audio/SOURCES.txt)列出每段音效的名称、作者和原始条目。试听使用 11 个 CC0 来源制作的 48 kHz、16 位 WAV。海边环境为立体声，定位声音使用单声道。原始 MP3 预览未提交。Viking v2 T 的 CC BY 4.0 声明独立保留。
+[素材表](../demo/audio/SOURCES.txt)单独列出 F9 使用 OpenAI Sound 生成的原创器乐素材。其余场景使用 11 个 Freesound CC0 来源制作的 48 kHz、16 位 WAV。海边环境为立体声，定位声音使用单声道。原始 MP3 预览未提交。Viking v2 T 的 CC BY 4.0 声明独立保留。
 
 | 场景 | 素材 |
 | --- | --- |
-| F1、F4、F6、F8 | Music.Loop 流式播放海浪和鸟鸣，保留 Music、MusicEnergy 接口。F1、F4、F8 随机选择两种枪声。F1 另用溪流、火焰和拾取声演示段落与提示音 |
+| F1、F4、F6、F8 | Music.Loop 流式播放海浪和鸟鸣，保留 Music、MusicEnergy 接口。F1、F4、F8 随机选择两种枪声 |
 | F2 | 循环溪流与单次拾取声，单次试听只保留最新一声 |
 | F3 | 金属与木地板脚步、火焰循环 |
 | F5 | 对讲机底噪叠加提示音、恒速合成引擎、金属脚步、枪声。汽车的变调由实时相对速度驱动 |
 | F6 | 三个火焰声源共享组 7 的实声上限 |
 | F7 | 360 ms 溪流片段，保证每个 450 ms 比较窗口覆盖完整周期。128 路压力探针也用这一段 |
+| F9 | 《夜航》使用 `night_cruise.wav`、`night_chase.wav`、`night_drums.wav`、`night_chime.wav`，均为 48 kHz 16 位立体声 |
 
-需要重新处理时，按来源表将 Freesound 的 HQ MP3 预览命名为对应数字 ID 加 `.mp3`，放到同一目录。在装有 NumPy 和 FFmpeg 的环境中运行 `python3 tools/prepare_demo_audio.py /path/to/previews`。脚本只读本地文件，循环采用首尾交叉淡变，音量处理不会将两个耳朵分开归一化。菜单 C 显示来源，导出时保留 `audio/SOURCES.txt`、WAV 和 Viking v2 T 声明。
+需要重新处理音效时，按来源表将 Freesound 的 HQ MP3 预览命名为对应数字 ID 加 `.mp3`，放到同一目录。在装有 NumPy 和 FFmpeg 的环境中运行 `python3 tools/prepare_demo_audio.py /path/to/previews`。脚本只读本地文件，循环采用首尾交叉淡变，音量处理不会将两个耳朵分开归一化。菜单 C 显示来源，导出时保留 `audio/SOURCES.txt`、WAV 和 Viking v2 T 声明。
 
 ## 0.7 命名与诊断适配计划
 

@@ -24,22 +24,29 @@ func add_music(manager: KokoroAudioManager) -> AudioEvent:
 	manager.add_event(music_event)
 	return music_event
 
-# Reuse the CC0 ambience and pickup clips to make the timing easy to hear.
-func add_music_layers(manager: KokoroAudioManager) -> bool:
-	for pair in [["Surf", "music_loop"], ["Creek", "orbit"], ["Fire", "fire"], ["Chime", "pickup"]]:
-		var event := _make_event("Layer." + pair[0], ["res://audio/" + pair[1] + ".wav"],
-			"Music", pair[0] != "Chime", false, 0, PackedFloat32Array(), 0.22, 1.0, 0, false)
-		event.streaming = pair[0] == "Surf"
+const SCORE_FILES := {
+	"Score.Cruise": "res://audio/night_cruise.wav",
+	"Score.Chase": "res://audio/night_chase.wav",
+	"Score.Drums": "res://audio/night_drums.wav",
+	"Score.Chime": "res://audio/night_chime.wav",
+}
+
+func add_score(manager: KokoroAudioManager) -> bool:
+	for id in SCORE_FILES:
+		var event := _make_event(id, [SCORE_FILES[id]], "Music", id != "Score.Chime",
+			false, 0, PackedFloat32Array(), 1.0, 1.0, 0, false)
+		event.streaming = id in ["Score.Cruise", "Score.Chase"]
 		event.pitch_randomization = 0.0
 		event.volume_randomization = 0.0
+		event.fade_in_ms = 2.0
 		if not manager.add_event(event):
 			return false
-	return true
+	return manager.set_parameter("Synth", 1.0) and manager.set_parameter("Drums", 1.0)
 
-func music_tracks() -> Array:
+func score_tracks(chase := false) -> Array:
 	return [
-		{"event": "Layer.Surf", "parameter": "MusicEnergy", "silent_at": 1.0, "full_at": 0.0},
-		{"event": "Layer.Creek", "parameter": "MusicEnergy", "silent_at": 0.0, "full_at": 1.0},
+		{"event": "Score.Chase" if chase else "Score.Cruise", "parameter": "Synth", "silent_at": 0.0, "full_at": 1.0},
+		{"event": "Score.Drums", "parameter": "Drums", "silent_at": 0.0, "full_at": 1.0},
 	]
 
 func add_shoot(manager: KokoroAudioManager) -> void:
