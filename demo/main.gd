@@ -22,3 +22,7 @@ func _ready() -> void:
 		var test := preload("res://tests/scene_test.gd").new()
 		test.name = "SceneTest"
 		get_tree().root.add_child.call_deferred(test)
+	if "--space-test" in args and not get_tree().root.has_node("SpaceTest"):
+		var spaces := preload("res://tests/space_test.gd").new()
+		spaces.name = "SpaceTest"
+		get_tree().root.add_child.call_deferred(spaces)

@@ -2,18 +2,28 @@ extends Control
 ## Navigation is common to the launcher and to scenes run directly from the editor.
 
 signal action(key: Key)
+signal space_input(key: Key)
 
 const MENU := "res://main.tscn"
 const SCENES := [
-	{"id": "playback", "title": "流式播放", "detail": "海浪循环与随机音效", "color": Color("6ce5c5"), "tab": "播放"},
-	{"id": "spatial", "title": "空间定位", "detail": "移动、双耳与 HRTF", "color": Color("82c9ff"), "tab": "空间"},
-	{"id": "objects", "title": "对象与实例", "detail": "同一脚步，两种地面", "color": Color("ffa983"), "tab": "对象"},
-	{"id": "mix", "title": "动态混音", "detail": "水下、压缩与闪避", "color": Color("bdabff"), "tab": "混音"},
-	{"id": "propagation", "title": "回声站", "detail": "穿过大厅，循声开门", "color": Color("f4cd77"), "tab": "回声"},
-	{"id": "voices", "title": "声部管理", "detail": "虚拟化与半径限制", "color": Color("ee99ca"), "tab": "声部"},
-	{"id": "emission", "title": "指向与空气吸收", "detail": "朝向、距离与频带损耗", "color": Color("84d6e4"), "tab": "指向"},
-	{"id": "snapshots", "title": "战斗与暂停", "detail": "听背景声与音效如何让位", "color": Color("f8b792"), "tab": "战斗"},
-	{"id": "score", "title": "交互音乐", "detail": "《夜航》分轨与段落切换", "color": Color("94e6ff"), "tab": "音乐"},
+	{"id": "playback", "title": "流式播放", "detail": "靠近海岸，听流式海浪渐强", "color": Color("6ce5c5"), "tab": "播放",
+		"hint": "走向岸边听海浪渐强，开火对比随机选片", "keys": "空格 开火     M 静音海浪     R 重播"},
+	{"id": "spatial", "title": "空间定位", "detail": "移动听者，听飞行器绕行", "color": Color("82c9ff"), "tab": "空间",
+		"hint": "机器人是听者，始终朝上。戴耳机听方位", "keys": "空格 定位音     B 双耳切换     P 悬停"},
+	{"id": "objects", "title": "对象与实例", "detail": "穿过木栈道和金属桥", "color": Color("ffa983"), "tab": "对象",
+		"hint": "走过钢桥听脚步换材质，B 始终踩在木板上", "keys": "Shift 跑步     空格 单步换声     B 同伴走停"},
+	{"id": "mix", "title": "动态混音", "detail": "下水前后对比开火声", "color": Color("bdabff"), "tab": "混音",
+		"hint": "离开码头潜入水中，对比开火声和背景闪避", "keys": "空格 开火     E 切换侧链模式"},
+	{"id": "propagation", "title": "回声站", "detail": "开关门，听遮挡与混响", "color": Color("f4cd77"), "tab": "回声",
+		"hint": "穿过大厅和走廊，对比门两侧的电台与回声", "keys": "E 门   M 材质   空格 开火   V 汽车   点击转向 / Tab 释放"},
+	{"id": "voices", "title": "声部管理", "detail": "在篝火间对比实声和虚拟声", "color": Color("ee99ca"), "tab": "声部",
+		"hint": "三个火堆最多两个出声，熄灭一堆听变化", "keys": "空格 切换最近火堆     V 虚拟化海浪"},
+	{"id": "emission", "title": "指向与空气吸收", "detail": "绕灯塔听声束与空气吸收", "color": Color("84d6e4"), "tab": "指向",
+		"hint": "走进灯塔声束听方向变化，走远对比高频损耗", "keys": "空格 停转     E 指向开关     T 空气吸收"},
+	{"id": "snapshots", "title": "战斗与暂停", "detail": "进出警戒区，听混音切换", "color": Color("f8b792"), "tab": "战斗",
+		"hint": "靠近巡逻机进入战斗混音，暂停后再听恢复", "keys": "空格 开火     P 暂停 / 继续     V 背景音量"},
+	{"id": "score", "title": "交互音乐", "detail": "飞行控制《夜航》的编曲", "color": Color("94e6ff"), "tab": "音乐",
+		"hint": "左右飞行切换段落，速度控制鼓组强度", "keys": "Shift 加速     空格 拍点铃音     E 鼓组开关"},
 ]
 const BG := Color("0c111c")
 const PANEL := Color("172132")
@@ -55,7 +65,7 @@ func build(scene_path: String) -> void:
 	_block(self, Rect2(0, 492, 960, 48), BG)
 	_block(self, Rect2(0, 492, 960, 1), LINE)
 	if scene_index < 0:
-		_label(self, "测试中按 F1 – F9 切换场景，按 Esc 返回菜单", Rect2(32, 493, 390, 46), 14, SUB)
+		_label(self, "WASD 移动     F10 参数面板     Esc 返回菜单", Rect2(32, 493, 390, 46), 14, SUB)
 	else:
 		stats = _label(self, "", Rect2(32, 493, 390, 46), 14, SUB)
 	_label(self, "总音量", Rect2(427, 492, 56, 48), 15)
@@ -95,8 +105,8 @@ func _build_menu() -> void:
 	mark.position = Vector2(32, 22)
 	add_child(mark)
 	_label(self, "KOKORO     /     AUDIO LAB", Rect2(78, 23, 424, 32), 16, MINT)
-	_label(self, "选择测试场景", Rect2(32, 62, 480, 52), 32)
-	_label(self, "点击卡片或按功能键  F1 – F9", Rect2(620, 73, 308, 38), 16, SUB).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_label(self, "3D 声音实验室", Rect2(32, 62, 480, 52), 32)
+	_label(self, "数字键 1 – 9 或 F1 – F9 进入场景", Rect2(620, 73, 308, 38), 16, SUB).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	for i in SCENES.size():
 		var entry: Dictionary = SCENES[i]
 		var color: Color = entry.color
@@ -132,7 +142,8 @@ func _build_header() -> void:
 
 func configure(hint: String, keys: Dictionary) -> void:
 	_block(self, Rect2(0, 74, 960, 40), Color("111a29"))
-	_label(self, hint, Rect2(32, 74, 896, 40), 16, SUB)
+	_label(self, hint, Rect2(32, 74, 766, 40), 15, SUB)
+	_button(self, "F10 返回 3D", Rect2(803, 78, 125, 32), space_input.emit.bind(KEY_F10), 14)
 	keys[KEY_L] = "全部停止"
 	var columns := keys.size() if compact or keys.size() <= 5 else ceili(keys.size() / 2.0)
 	var width := 906.0 / columns
@@ -173,6 +184,8 @@ func _input(event: InputEvent) -> void:
 		_switch(key - KEY_1)
 	elif scene_index >= 0 and key == KEY_ESCAPE:
 		_switch(-1)
+	elif scene_index >= 0 and (key == KEY_F10 or not visible):
+		space_input.emit(key)
 	elif buttons.has(key) and not buttons[key].disabled:
 		action.emit(key)
 	else:
@@ -193,7 +206,9 @@ func _open_scene(index: int) -> void:
 
 func _show_credits() -> void:
 	if not is_instance_valid(credits):
-		credits = _block(self, Rect2(0, 0, 960, 540), Color("0c111cfb"))
+		# Mount above both views so the credits never move the listener or restart playback.
+		credits = _block(get_parent(), Rect2(0, 0, 960, 540), Color("0c111cfb"))
+		credits.theme = theme
 		credits.mouse_filter = MOUSE_FILTER_STOP
 		var notice := RichTextLabel.new()
 		notice.position = Vector2(48, 32)
@@ -205,7 +220,7 @@ func _show_credits() -> void:
 		credits.add_child(notice)
 		_button(credits, "C  /  Esc      关闭署名", Rect2(361, 464, 238, 44), credits.hide)
 	credits.show()
-	move_child(credits, -1)
+	get_parent().move_child(credits, -1)
 
 func _label(parent: Control, text: String, rect: Rect2, pixels: int, color := WHITE) -> Label:
 	var label := Label.new()
@@ -219,7 +234,7 @@ func _label(parent: Control, text: String, rect: Rect2, pixels: int, color := WH
 	parent.add_child(label)
 	return label
 
-func _block(parent: Control, rect: Rect2, color: Color) -> ColorRect:
+func _block(parent: Node, rect: Rect2, color: Color) -> ColorRect:
 	var block := ColorRect.new()
 	block.position = rect.position
 	block.size = rect.size

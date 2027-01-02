@@ -1,5 +1,7 @@
 extends "res://scripts/test_scene.gd"
 
+signal footfall(is_a: bool, id: int, surface: String)
+
 const Pad := preload("res://scripts/footstep_pad.gd")
 const WALK_RATES := [75, 110, 160]
 var actors := preload("res://scripts/object_demo.gd").new()
@@ -68,6 +70,8 @@ func _tick(_delta: float) -> void:
 			if row.kind != "Cancelled":
 				var pad := left if pending[id].left else right
 				pad.step(id, pending[id].surface, row.kind == "Rejected")
+				if row.kind == "Started":
+					footfall.emit(pending[id].left, id, pending[id].surface)
 			pending.erase(id)
 		row = AudioManager.poll_voice_event()
 	if walking:

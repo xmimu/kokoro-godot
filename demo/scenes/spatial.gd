@@ -59,7 +59,7 @@ func _set_track(index: int) -> void:
 	$Source.position = direction * RADIUS
 
 func _tick(delta: float) -> void:
-	if moving:
+	if moving and not space.exploring:
 		if track == 2 and remaining <= 0:
 			# Pick a random tangent. Rotate on the sphere without crossing the listener.
 			axis = direction.cross(Vector3.UP if absf(direction.y)<0.95 else Vector3.RIGHT).normalized()

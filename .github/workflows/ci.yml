@@ -65,6 +65,9 @@ jobs:
           ./"$godot" --headless --verbose --path demo --max-fps 60 --quit-after 2400 -- --scene-test 2>&1 | tee scenes.log
           grep -Fxq '[SCENES] RESULT: PASS' scenes.log
           if grep -E '^(SCRIPT ERROR|ERROR):|already bound|ObjectDB.*leaked|\[panic ' scenes.log; then exit 1; fi
+          ./"$godot" --headless --verbose --path demo --max-fps 60 --quit-after 2400 -- --space-test 2>&1 | tee spaces.log
+          grep -Fxq '[SPACES] RESULT: PASS' spaces.log
+          if grep -E '^(SCRIPT ERROR|ERROR):|already bound|ObjectDB.*leaked|\[panic ' spaces.log; then exit 1; fi
           for probe in programme motion convolution; do
             ./"$godot" --headless --path demo --script "$PWD/tools/check_${probe}.gd" 2>&1 | tee "$probe.log"
             if grep -E '^(SCRIPT ERROR|ERROR):|already bound|ObjectDB.*leaked|\[panic ' "$probe.log"; then exit 1; fi

@@ -81,10 +81,9 @@ func _physics_process(delta: float) -> void:
 	if not is_node_ready() or hud.switching:
 		return
 	var dir := Vector3.ZERO
-	if not (is_instance_valid(hud.credits) and hud.credits.visible):
-		dir.x = float(Input.is_key_pressed(KEY_D)) - float(Input.is_key_pressed(KEY_A))
-		dir.z = float(Input.is_key_pressed(KEY_S)) - float(Input.is_key_pressed(KEY_W))
-	player.velocity = player.basis * dir.normalized() * 4.5
+	if not (space.exploring and space.silent) and not (is_instance_valid(hud.credits) and hud.credits.visible):
+		dir = space.movement_input()
+	player.velocity = player.basis * dir * 4.5
 	player.move_and_slide()
 	$Player/Camera/Listener.velocity = player.get_real_velocity()
 	footsteps += player.get_position_delta().length()

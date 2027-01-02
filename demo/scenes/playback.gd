@@ -14,7 +14,7 @@ func _begin() -> void:
 	})
 
 func _tick(delta: float) -> void:
-	if automatic:
+	if automatic and not space.exploring:
 		phase += delta
 		energy = 0.5 + 0.5 * sin(phase)
 		AudioManager.set_parameter("MusicEnergy", energy)

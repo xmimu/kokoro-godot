@@ -44,7 +44,7 @@ func _exit_tree() -> void:
 
 func _enter_tree() -> void:
 	var args := OS.get_cmdline_user_args()
-	_test_run = "--scene-test" in args or "--smoke-test" in args or "--hrtf-pressure" in args
+	_test_run = "--space-test" in args or "--scene-test" in args or "--smoke-test" in args or "--hrtf-pressure" in args
 	var config := ConfigFile.new()
 	if not _test_run and config.load(LEVEL_PATH) == OK:
 		var saved: Variant = config.get_value("demo", "volume", DEFAULT_LEVEL)
