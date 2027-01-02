@@ -1,6 +1,8 @@
 extends Node3D
 ## The visible partitions and acoustic barriers share their collision geometry.
 
+# Keep the courtyard curb below the car's sound path, including the lower probe ray.
+const CURB_HEIGHT := 0.36
 const STEEL := Color("273644")
 const STONE := Color("587383")
 const BRASS := Color("cb7e43")
@@ -78,12 +80,12 @@ func _ready() -> void:
 	# Courtyard and perimeter.
 	_box(Vector3(0,-0.1,7.5), Vector3(30,0.18,9), Color("638278"))
 	for side in [-1,1]:
-		_box(Vector3(6*side,0.6,7.5), Vector3(0.25,1.2,9), STONE, true)
+		_box(Vector3(6*side,CURB_HEIGHT/2,7.5), Vector3(0.25,CURB_HEIGHT,9), STONE, true)
 		for z in [5,8,10]:
 			var x: float = (6.7 + (z % 3) * 0.6) * side
 			_box(Vector3(x,1,z), Vector3(0.35,2,0.35), STEEL)
 			_box(Vector3(x,2.9,z), Vector3(1.8,2.7,1.8), Color("316459")).rotation.y = z
-	_box(Vector3(0,0.18,12), Vector3(12,0.36,0.25), STONE, true)
+	_box(Vector3(0,CURB_HEIGHT/2,12), Vector3(12,CURB_HEIGHT,0.25), STONE, true)
 	_box(Vector3(0,0,7.5),Vector3(2.8,0.04,9),STONE)
 	# Hall, narrow gallery and listening booth.
 	for row in [[0.0,6.0,4.6,ICE],[-6.0,1.55,2.9,GOLD],[-12.0,3.1,3.3,ICE]]:

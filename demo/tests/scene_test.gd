@@ -135,15 +135,41 @@ func _ready() -> void:
 		await _walk(KEY_S, 4.2)
 		_check(station.player.position.z > 4 and not station.wet, "return outdoors")
 		_key(KEY_R)
+		station.player.position.z = 8.4
+		station.player.rotation.y = PI
+		var drive_trace := AudioManager.subscribe_trace(64)
 		_key(KEY_V)
+		var engine_voice: int = station.motor
 		await get_tree().create_timer(0.85).timeout
 		var approach := AudioManager.motion_sample()
 		var motor_peak := await Probe.peak_over_window(get_tree(),AudioManager,"SFX",0.25)
-		await get_tree().create_timer(1.0).timeout
+		_key(KEY_V) # Ignore a second request while the same car is passing.
+		var worst_hits := 0
+		var pass_timer := get_tree().create_timer(1.0)
+		while pass_timer.time_left > 0:
+			await get_tree().physics_frame
+			worst_hits = maxi(worst_hits, absi(station.car_hits))
+		_check(worst_hits == 0, "unobstructed engine from the middle of the courtyard")
 		var recede := AudioManager.motion_sample()
-		print("[SCENES] car pitch=",approach.get("pitch",0)," -> ",recede.get("pitch",0)," peak=",motor_peak)
+		# At 2.1 s we have crossed the 1.86 s loop seam, with only the car on SFX.
+		var loop_peak := await Probe.peak_over_window(get_tree(),AudioManager,"SFX",0.18)
+		# The last footstep can start in the same audio block. Count only Walk.engine.
+		var engine_event := 0
+		var starts := {}
+		for row in AudioManager.read_trace(drive_trace):
+			if row.kind == "Started":
+				starts[row.event_id] = starts.get(row.event_id, 0) + 1
+				if row.voice == engine_voice:
+					engine_event = row.event_id
+		AudioManager.unsubscribe_trace(drive_trace)
+		_check(engine_voice > 0 and approach.get("voice") == engine_voice and recede.get("voice") == engine_voice
+			and engine_event > 0 and starts[engine_event] == 1 and loop_peak > 0,
+			"one continuous engine voice across the loop seam")
+		print("[SCENES] car pitch=", approach.get("pitch",0), " -> ", recede.get("pitch",0),
+			" peak=", motor_peak, " loop_peak=", loop_peak, " blocked_rays=", worst_hits,
+			" engine_starts=", starts.get(engine_event,0))
 		_check(approach.get("pitch",0)>1.04 and recede.get("pitch",2)<0.96 and motor_peak>0,"real Doppler pass")
-		await get_tree().create_timer(1.25).timeout
+		await get_tree().create_timer(1.07).timeout
 		_check(station.motor==0 and not station.get_node("Car").visible,"car cleared")
 		_key(KEY_V)
 		_check(station.travel>0 and station.motor>0,"reverse traffic")

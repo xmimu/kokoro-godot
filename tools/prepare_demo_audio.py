@@ -1,4 +1,4 @@
-"""Rebuild the demo WAVs from local Freesound CC0 HQ previews named <id>.mp3.
+"""Rebuild the Freesound subset of the demo from local CC0 HQ previews named <id>.mp3.
 
 Usage: python3 tools/prepare_demo_audio.py /path/to/previews
 Requires NumPy and ffmpeg. See demo/audio/SOURCES.txt for sources and licensing.
@@ -61,7 +61,7 @@ def main():
     parser.add_argument("previews", type=Path)
     root = parser.parse_args().previews
     for name, number, peak, duration in [
-        ("footstep", 421134, 0.60, 0.36), ("wood", 421153, 0.47, 0.16),
+        ("wood", 421153, 0.47, 0.16),
         ("shoot_01", 212607, 0.38, 0.58), ("shoot_02", 257963, 0.48, 1.35),
         ("pickup", 646671, 0.38, 1.24),
     ]:
@@ -77,7 +77,6 @@ def main():
     # The direction probe needs comparable peaks within each 450 ms window.
     bed("current", loop(creek, 5, 0.36, 0.04), -17, 0.52)
     bed("fire", loop(read(root, 813328), 2, 5, 0.3), -18, 0.57)
-    bed("engine", loop(read(root, 482664, 1, 30), 0.1, 4.5, 0.12), -16, 0.58)
     static = gain(loop(read(root, 701330, 1, 200), 0.1, 3.4, 0.18), -19)
     beep = fade(gain(read(root, 369867)[:4800], -18), 0.01)
     for at in (0.35, 2.6, 2.78):

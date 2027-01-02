@@ -11,9 +11,6 @@ https://freesound.org/people/VKProduktion/sounds/231536/
 金币  ·  Coin Pickup SFX [3] by SoundDesignForYou
 https://freesound.org/people/SoundDesignForYou/sounds/646671/
 
-金属脚步  ·  Footstep_Metal_1.wav by GiocoSound
-https://freesound.org/people/GiocoSound/sounds/421134/
-
 木地板脚步  ·  Footstep_Wood_Toe_1.wav by GiocoSound
 https://freesound.org/people/GiocoSound/sounds/421153/
 
@@ -32,8 +29,10 @@ https://freesound.org/people/SEF7/sounds/701330/
 无线电提示音  ·  Radio beep. by SamsterBirdies
 https://freesound.org/people/SamsterBirdies/sounds/369867/
 
-引擎  ·  Synth Car Engine Loop 1_1 by Joao_Janz
-https://freesound.org/people/Joao_Janz/sounds/482664/
+演示音效  /  OpenAI Sound
+以下两段由 OpenAI Sound 为 Kokoro Demo 生成并编辑，与上方的 Freesound CC0 素材分开列出。
+footstep.wav  ·  钢桥脚步。将靴底落地和钢格栅振动对齐，调整音色和尾音，匹配木板脚步响度。
+engine.wav  ·  恒转速汽车引擎。节选稳定运行段，滤波并对齐周期，用交叉淡化处理循环接缝。车辆经过时的音高变化由 Kokoro 实时计算。
 
 交互音乐  /  《夜航》 Night Flight
 专为 Kokoro Demo 使用 OpenAI Sound 生成的器乐素材，独立于上方的 Freesound CC0 音效。

@@ -11,6 +11,7 @@ var loop := 0
 var motor := 0
 var travel := 1.0
 var car_rays := 0.0
+var car_hits := 0
 const SPEED := 27.78
 const START := 42.0
 var footsteps := 0.0
@@ -122,7 +123,7 @@ func _physics_process(delta: float) -> void:
 
 func _car_occlusion() -> void:
 	car_rays = 0.03
-	Rays.update(AudioManager,get_world_3d().direct_space_state,$Car.get_emitter_id(),
+	car_hits = Rays.update(AudioManager,get_world_3d().direct_space_state,$Car.get_emitter_id(),
 		0,camera.global_position,$Car.global_position,2,0.22)
 
 func _stop_car() -> void:
@@ -130,6 +131,7 @@ func _stop_car() -> void:
 		AudioManager.stop(motor)
 		AudioManager.probe_motion(0)
 	motor = 0
+	car_hits = 0
 	$Car.velocity = Vector3.ZERO
 	$Car.hide()
 
@@ -173,8 +175,8 @@ func _summary(_stats: Dictionary) -> String:
 	if motor:
 		var motion := AudioManager.motion_sample()
 		var pitch: float = motion.get("pitch",1.0)
-		return "%s      汽车 100 km/h      %s      多普勒 ×%.3f" % [
-			area,"接近" if ($Car.position.x-player.position.x)*travel<0 else "远离",pitch]
+		return "%s      汽车 100 km/h      %s      多普勒 ×%.3f      遮挡 %d/5" % [
+			area,"接近" if ($Car.position.x-player.position.x)*travel<0 else "远离",pitch,car_hits]
 	return "%s      电台 %s   ·   %.1f m      %s门 %s      遮挡 %d/5      环境反射 %s" % [
 		area,"开" if loop else "关",camera.global_position.distance_to($Source.global_position),
 		MATERIALS[material],"关" if closed else "开",hits,"开" if wet else "关"]
