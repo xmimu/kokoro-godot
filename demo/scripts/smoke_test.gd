@@ -806,15 +806,33 @@ func _check_music(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 	if blocked.is_empty():
 		return false
 	manager.pause(blocked.children[1].voice)
-	await tree.create_timer(0.95).timeout
+	# A 4096-frame Dummy mix can outlast the old wall-clock margin. Wait until
+	# the renderer has actually processed the retry, with a bound for stalls.
+	var retry_frame := start + roundi(rate * 0.675)
+	var deadline := Time.get_ticks_msec() + 2000
+	while int(manager.stats().sample_position) <= retry_frame:
+		if Time.get_ticks_msec() >= deadline:
+			print("[SMOKE] music clock stalled before retry ", retry_frame)
+			return false
+		await tree.process_frame
 	for child in blocked.children:
 		if manager.instance_status(child.instance).get("reason") != "NotReady":
+			print("[SMOKE] retry ", retry_frame, " frame=", manager.stats().sample_position,
+				" child=", manager.instance_status(child.instance))
 			return false
 	if manager.instance_status(next.children[0].instance).get("state") != "Playing":
 		return false
 	if manager.instance_status(stems.children[0].instance).get("state") != "Finished" or not manager.stop_instance(parent):
 		return false
-	await tree.create_timer(0.18).timeout
+	deadline = Time.get_ticks_msec() + 1000
+	while manager.instance_status(parent).get("state") != "Finished":
+		if Time.get_ticks_msec() >= deadline:
+			print("[SMOKE] music stop incomplete ", manager.instance_status(parent))
+			return false
+		await tree.process_frame
+	# process_frame resumes before AudioManager._process dispatches the
+	# renderer's terminal notifications to the independent trace reader.
+	await tree.process_frame
 	var starts := {}
 	var cancelled := 0
 	var deferred := {}
@@ -836,7 +854,7 @@ func _check_music(tree: SceneTree, manager: KokoroAudioManager) -> bool:
 			if starts.get(child.instance) != [group.sync_group, group.target_sample, child.voice]:
 				return false
 	for child in blocked.children:
-		if deferred.get(child.instance) != start + roundi(rate * 0.675):
+		if deferred.get(child.instance) != retry_frame:
 			return false
 	for child in pending.children:
 		if manager.instance_status(child.instance).get("state") != "Cancelled":
