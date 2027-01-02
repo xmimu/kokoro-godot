@@ -75,8 +75,12 @@ jobs:
           GODOT="$PWD/$godot" bash tools/check_shutdown.sh
           ./"$godot" --headless --path demo --script "$PWD/tools/check_runtime.gd" 2>&1 | tee runtime.log
           grep -Fxq '[RUNTIME] PASS' runtime.log
-          if grep -E '^(SCRIPT ERROR|ERROR):|already bound|ObjectDB.*leaked|\[panic ' runtime.log |
-              grep -Ev '^ERROR: Kokoro: (MissingProbe clips |set_binaural failed: capacity exceeded: voice effect memory$)'; then exit 1; fi
+          # check_runtime.gd deliberately loads one missing clip and exceeds two memory budgets.
+          missing='ERROR: Kokoro [Error Asset K3001] AssetLoadFailed MissingProbe clip[0] clips res://audio/runtime-missing.wav file not found. Check the path and include the original file in the export'
+          budget='ERROR: Kokoro [Error Engine K1005] HostOperationFailed set_binaural capacity exceeded: voice effect memory'
+          printf '%s\n' "$missing" "$budget" "$budget" | sort > expected-errors.log
+          grep -E '^(SCRIPT ERROR|ERROR):|already bound|ObjectDB.*leaked|\[panic ' runtime.log | sort > actual-errors.log
+          diff -u expected-errors.log actual-errors.log
           ./"$godot" --headless --path demo -- --smoke-test 2>&1 | tee smoke.log
           grep -Fq '[SMOKE] RESULT: PASS' smoke.log
           if grep -E '^(SCRIPT ERROR|ERROR):|already bound|ObjectDB.*leaked|\[panic ' smoke.log; then exit 1; fi
