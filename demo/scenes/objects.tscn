@@ -1,12 +1,18 @@
 [gd_scene format=3]
 
 [ext_resource type="Script" path="res://scenes/objects.gd" id="1"]
-[ext_resource type="PackedScene" path="res://scenes/stage.tscn" id="2"]
-[ext_resource type="PackedScene" path="res://scenes/actors.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/actors.tscn" id="2"]
 
 [node name="Objects" type="Node3D"]
 script = ExtResource("1")
 
-[node name="Stage" parent="." instance=ExtResource("2")]
+[node name="Background" type="ColorRect" parent="."]
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+color = Color(0.047, 0.067, 0.11, 1)
 
-[node name="Actors" parent="." instance=ExtResource("3")]
+[node name="Listener" type="KokoroAudioListener3D" parent="."]
+position = Vector3(0, 0, 1.8)
+
+[node name="Actors" parent="." instance=ExtResource("2")]

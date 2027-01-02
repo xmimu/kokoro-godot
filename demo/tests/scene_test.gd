@@ -63,16 +63,7 @@ func _ready() -> void:
 	var old_session := 0
 	var old_recording := 0
 	if await _go(KEY_F3, 2):
-		for key in [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6]:
-			_key(key)
-		var actors = get_tree().current_scene.actors
-		_check(actors.actor_a_loop > 0 and actors.instance_override and actors.actor_a_surface == "Wood", "object keys stay local")
-		_key(KEY_7)
-		_check(not actors.instance_override and actors.actor_a_speed == 0.2, "clear object overrides")
-		_key(KEY_X)
-		_check(not actors.has_actor_a(), "destroy object")
-		_key(KEY_X)
-		_check(actors.has_actor_a(), "recreate object")
+		_check(await _footsteps() == true, "F3 object and instance comparison")
 		_key(KEY_T) # Leave while the scheduled pair and trace timer are pending.
 		old_session = AudioManager.diagnostic_stats().session_id
 		old_recording = get_tree().current_scene.recording
@@ -259,6 +250,67 @@ func _ready() -> void:
 	_check(AudioManager.get_child_count(true) == 0, "players retired")
 	print("[SCENES] RESULT: ", "PASS" if ok else "FAIL")
 	get_tree().quit(0 if ok else 1)
+
+func _footsteps() -> bool:
+	var scene = get_tree().current_scene
+	var actors = scene.actors
+	var recorder := AudioManager.subscribe_trace(128)
+	_click(Vector2(134, 202))
+	_click(Vector2(590, 202))
+	await get_tree().create_timer(0.18).timeout
+	_check(scene.left.last_id > 0 and scene.right.last_id > 0, "click both actors without dropping a step")
+	_key(KEY_SPACE)
+	await get_tree().create_timer(0.8).timeout
+	var metal: int = scene.left.last_id
+	var wood: int = scene.right.last_id
+	_key(KEY_6)
+	await get_tree().create_timer(0.22).timeout
+	var once: int = scene.left.last_id
+	_check(scene.left.last_step == "Wood" and actors.actor_a_surface == "Metal", "temporary wood on metal")
+	await get_tree().create_timer(0.58).timeout
+	var restored: int = scene.left.last_id
+	_key(KEY_3)
+	await get_tree().create_timer(0.18).timeout
+	var changed: int = scene.left.last_id
+	_check(actors.actor_a_surface == "Wood" and scene.right.last_id == wood, "only change A")
+	var played := {}
+	for row in AudioManager.read_trace(recorder):
+		if row.kind == "Started":
+			played[row.instance] = row
+	AudioManager.unsubscribe_trace(recorder)
+	for id in [metal, wood, once, restored, changed]:
+		if not _check(played.has(id), "footfall reached the renderer"):
+			return false
+	_check(played[metal].asset_id != played[wood].asset_id and played[once].asset_id == played[wood].asset_id
+		and played[restored].asset_id == played[metal].asset_id and played[changed].asset_id == played[wood].asset_id,
+		"selector chooses the right recordings for object and instance")
+	_check(played[once].object_id == actors.actor_a and played[wood].object_id == actors.actor_b
+		and played[wood].sample_position - played[metal].sample_position == roundi(scene.rate * 0.62), "compare A then B")
+	print("[SCENES] steps A=", metal, " B=", wood, " once=", once, " restored=", restored, " changed=", changed)
+	_key(KEY_5)
+	_key(KEY_4)
+	await get_tree().create_timer(0.56).timeout
+	_check(scene.walking and actors.actor_a_speed == 1.0 and scene.left.last_id > changed + 1, "fast steps")
+	_key(KEY_7)
+	_check(actors.actor_a_speed == 0.2 and actors.actor_a_surface == "Metal", "global defaults")
+	_key(KEY_6)
+	_key(KEY_L)
+	await get_tree().create_timer(0.72).timeout
+	_check(not scene.walking and scene.pending.is_empty() and AudioManager.stats().active_voices == 0, "cancel preview")
+	_key(KEY_SPACE)
+	_key(KEY_X)
+	_key(KEY_5)
+	await get_tree().create_timer(0.8).timeout
+	_check(not actors.has_actor_a() and not scene.walking and scene.right.last_id > wood, "B still plays its scheduled step after removing A")
+	_key(KEY_X)
+	_check(actors.has_actor_a(), "recreate object")
+	_key(KEY_T)
+	await get_tree().create_timer(0.50).timeout
+	_check(scene.right.rejected and scene.right.last_step == "Sand" and scene.recording == 0
+		and scene.hint.contains("Conditions"), "explain missing sand in the scene")
+	_key(KEY_2)
+	await get_tree().create_timer(0.18).timeout
+	return not scene.right.rejected and scene.right.last_step == "Wood"
 
 func _score() -> bool:
 	var score = get_tree().current_scene

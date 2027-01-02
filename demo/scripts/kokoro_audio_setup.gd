@@ -7,6 +7,7 @@ func setup(manager: KokoroAudioManager) -> AudioEvent:
 	var music_event := add_music(manager)
 	add_shoot(manager)
 	add_actors(manager)
+	_add_loop_probe(manager)
 	add_spatial(manager)
 	add_garden(manager)
 	configure_mix(manager)
@@ -66,8 +67,18 @@ func add_actors(manager: KokoroAudioManager) -> void:
 		condition.name = "Surface"
 		condition.value = "Metal" if index == 0 else "Wood"
 		footstep_event.selector_requirements.append(condition)
+	# Compare the actual surfaces at equal settings, without random pitch or gain.
+	footstep_event.pitch_randomization = 0
+	footstep_event.volume_randomization = 0
+	footstep_event.min_distance = 3.0
+	footstep_event.fade_in_ms = 0.3
 	_add_parameter(footstep_event, "Speed", 0, 0.0, 1.0, 0.2, 1.0)
 	manager.add_event(footstep_event)
+	manager.set_selector("Surface", GLOBAL_SURFACE)
+	manager.set_parameter("Speed", GLOBAL_SPEED)
+
+# A sustained voice for the smoke test's concurrency and live parameter checks.
+func _add_loop_probe(manager: KokoroAudioManager) -> void:
 	var actor_loop_event := _make_event(
 		"SFX.ActorLoop",
 		["res://audio/fire.wav"],
@@ -80,8 +91,6 @@ func add_actors(manager: KokoroAudioManager) -> void:
 	actor_loop_event.parameter_mappings[0].curve = KokoroBusAutomation.LOGARITHMIC
 	actor_loop_event.parameter_mappings[0].smoothing_ms = 30.0
 	manager.add_event(actor_loop_event)
-	manager.set_selector("Surface", GLOBAL_SURFACE)
-	manager.set_parameter("Speed", GLOBAL_SPEED)
 	manager.set_parameters(0, "SFX.ActorLoop", {"Speed": GLOBAL_SPEED})
 
 func add_spatial(manager: KokoroAudioManager) -> void:

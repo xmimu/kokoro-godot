@@ -7,7 +7,7 @@ const MENU := "res://main.tscn"
 const SCENES := [
 	{"id": "playback", "title": "流式播放", "detail": "海浪循环与随机音效", "color": Color("6ce5c5"), "tab": "播放"},
 	{"id": "spatial", "title": "空间定位", "detail": "移动、双耳与 HRTF", "color": Color("82c9ff"), "tab": "空间"},
-	{"id": "objects", "title": "对象与实例", "detail": "材质、参数与追踪", "color": Color("ffa983"), "tab": "对象"},
+	{"id": "objects", "title": "对象与实例", "detail": "同一脚步，两种地面", "color": Color("ffa983"), "tab": "对象"},
 	{"id": "mix", "title": "动态混音", "detail": "水下、压缩与闪避", "color": Color("bdabff"), "tab": "混音"},
 	{"id": "propagation", "title": "回声站", "detail": "穿过大厅，循声开门", "color": Color("f4cd77"), "tab": "回声"},
 	{"id": "voices", "title": "声部管理", "detail": "虚拟化与半径限制", "color": Color("ee99ca"), "tab": "声部"},
@@ -173,7 +173,7 @@ func _input(event: InputEvent) -> void:
 		_switch(key - KEY_1)
 	elif scene_index >= 0 and key == KEY_ESCAPE:
 		_switch(-1)
-	elif buttons.has(key):
+	elif buttons.has(key) and not buttons[key].disabled:
 		action.emit(key)
 	else:
 		return

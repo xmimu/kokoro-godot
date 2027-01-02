@@ -1,28 +1,19 @@
 extends RefCounted
+## Shared by F3 and the trace probe. Every footfall is its own instance.
 
 const AudioSetup := preload("res://scripts/kokoro_audio_setup.gd")
-
-const SPEED_STEPS := [0.2, 0.45, 0.75, 1.0]
-const ACTOR_A_START_SPEED_INDEX := 2
-const ACTOR_A_START_SPEED := 0.75
-const ACTOR_A_START_BIAS := 40
-const ACTOR_A_START_SURFACE := "Metal"
-const ACTOR_B_SPEED := 0.35
-const ACTOR_B_BIAS := -20
+const SPEED_STEPS := [0.2, 0.55, 1.0]
 const ACTOR_B_SURFACE := "Wood"
+const ACTOR_B_BIAS := -20
 
 var manager: KokoroAudioManager
 var actor_a_emitter: KokoroAudioEmitter3D
 var actor_b_emitter: KokoroAudioEmitter3D
 var actor_a := 0
 var actor_b := 0
-var actor_a_surface := ACTOR_A_START_SURFACE
-var actor_a_speed_index := ACTOR_A_START_SPEED_INDEX
-var actor_a_speed := ACTOR_A_START_SPEED
-var actor_a_bias := ACTOR_A_START_BIAS
-var actor_a_loop := 0
-var instance_override := false
-var last_instance := 0
+var actor_a_surface := "Metal"
+var actor_a_speed := 0.55
+var actor_a_bias := 40
 
 func setup(
 	audio_manager: KokoroAudioManager,
@@ -32,22 +23,36 @@ func setup(
 	manager = audio_manager
 	actor_a_emitter = emitter_a
 	actor_b_emitter = emitter_b
-	actor_a = manager.create_audio_object()
+	create_actor_a()
 	actor_b = manager.create_audio_object()
+	if actor_b > 0:
+		manager.set_object_selector(actor_b, "Surface", ACTOR_B_SURFACE)
+		manager.set_object_parameter(actor_b, "Speed", 0.55)
+		manager.set_object_importance(actor_b, ACTOR_B_BIAS)
+
+func create_actor_a() -> void:
+	actor_a = manager.create_audio_object()
 	if actor_a > 0:
 		manager.set_object_selector(actor_a, "Surface", actor_a_surface)
 		manager.set_object_parameter(actor_a, "Speed", actor_a_speed)
 		manager.set_object_importance(actor_a, actor_a_bias)
-	if actor_b > 0:
-		manager.set_object_selector(actor_b, "Surface", ACTOR_B_SURFACE)
-		manager.set_object_parameter(actor_b, "Speed", ACTOR_B_SPEED)
-		manager.set_object_importance(actor_b, ACTOR_B_BIAS)
 
-func post_footstep_a() -> void:
-	_post_footstep(actor_a, actor_a_emitter)
+func destroy_actor_a() -> void:
+	if actor_a > 0 and manager.destroy_audio_object(actor_a):
+		actor_a = 0
 
-func post_footstep_b() -> void:
-	_post_footstep(actor_b, actor_b_emitter)
+func has_actor_a() -> bool:
+	return actor_a > 0
+
+func step(is_a: bool, frame: int, surface := "") -> int:
+	var actor := actor_a if is_a else actor_b
+	var emitter := actor_a_emitter if is_a else actor_b_emitter
+	if actor <= 0:
+		return 0
+	if surface.is_empty():
+		return manager.schedule_instance("SFX.Footstep", actor, emitter.get_emitter_id(), frame, 0, 0)
+	return manager.schedule_instance_with_inputs("SFX.Footstep", actor, emitter.get_emitter_id(),
+		frame, 0, 0, {"Surface": surface}, {})
 
 # Only this step uses Sand. The next submission still uses B's own surface.
 func schedule_missing_step() -> Dictionary:
@@ -55,110 +60,37 @@ func schedule_missing_step() -> Dictionary:
 		return {}
 	var stats := manager.stats()
 	var frame := int(stats.sample_position) + int(stats.sample_rate * 0.12)
-	var a := manager.schedule_instance("SFX.Footstep", actor_a, actor_a_emitter.get_emitter_id(), frame, 0, 0)
-	var b := manager.schedule_instance_with_inputs("SFX.Footstep", actor_b, actor_b_emitter.get_emitter_id(), frame, 0, 0, {"Surface": "Sand"}, {})
+	var a := step(true, frame)
+	var b := step(false, frame, "Sand")
 	if a <= 0 or b <= 0:
+		if a > 0:
+			manager.stop_instance(a)
+		if b > 0:
+			manager.stop_instance(b)
 		return {}
-	last_instance = b
 	return {"a": a, "b": b, "frame": frame}
 
+func other_surface() -> String:
+	return "Wood" if actor_a_surface == "Metal" else "Metal"
+
 func toggle_actor_a_surface() -> void:
-	if actor_a <= 0:
-		return
-	var next_surface := "Wood" if actor_a_surface == "Metal" else "Metal"
-	if manager.set_object_selector(actor_a, "Surface", next_surface):
-		actor_a_surface = next_surface
+	var next := other_surface()
+	if manager.set_object_selector(actor_a, "Surface", next):
+		actor_a_surface = next
 
 func cycle_actor_a_speed() -> void:
-	if actor_a <= 0:
-		return
-	var next_index := (actor_a_speed_index + 1) % SPEED_STEPS.size()
-	var next_speed := float(SPEED_STEPS[next_index])
-	if manager.set_object_parameter(actor_a, "Speed", next_speed):
-		actor_a_speed_index = next_index
-		actor_a_speed = next_speed
-
-func toggle_actor_a_loop() -> void:
-	if actor_a <= 0:
-		return
-	if actor_a_loop > 0:
-		last_instance = actor_a_loop
-		manager.stop_instance(actor_a_loop)
-		actor_a_loop = 0
-		return
-	var parameters := {"Speed": 1.0} if instance_override else {}
-	actor_a_loop = manager.post_event_with_inputs("SFX.ActorLoop", actor_a, actor_a_emitter.get_emitter_id(), {}, parameters)
-	last_instance = actor_a_loop
-
-func toggle_instance_override() -> void:
-	if actor_a <= 0:
-		return
-	instance_override = not instance_override
-	if actor_a_loop <= 0:
-		return
-	if instance_override:
-		manager.set_instance_parameter(actor_a_loop, "Speed", 1.0)
-	else:
-		manager.clear_instance_parameter(actor_a_loop, "Speed")
+	var index := (SPEED_STEPS.find(actor_a_speed) + 1) % SPEED_STEPS.size()
+	var next := float(SPEED_STEPS[index])
+	if manager.set_object_parameter(actor_a, "Speed", next):
+		actor_a_speed = next
 
 func clear_actor_a_overrides() -> void:
-	if actor_a <= 0:
-		return
-	manager.clear_object_selector(actor_a, "Surface")
-	manager.clear_object_parameter(actor_a, "Speed")
-	actor_a_surface = AudioSetup.GLOBAL_SURFACE
-	actor_a_speed_index = 0
-	actor_a_speed = AudioSetup.GLOBAL_SPEED
-	if actor_a_loop > 0 and instance_override:
-		manager.clear_instance_parameter(actor_a_loop, "Speed")
-	instance_override = false
+	if manager.clear_object_selector(actor_a, "Surface"):
+		actor_a_surface = AudioSetup.GLOBAL_SURFACE
+	if manager.clear_object_parameter(actor_a, "Speed"):
+		actor_a_speed = AudioSetup.GLOBAL_SPEED
 
 func cycle_actor_a_importance() -> void:
-	if actor_a <= 0:
-		return
-	var next_bias := 0
-	if actor_a_bias == 40:
-		next_bias = 0
-	elif actor_a_bias == 0:
-		next_bias = -40
-	else:
-		next_bias = 40
-	if manager.set_object_importance(actor_a, next_bias):
-		actor_a_bias = next_bias
-
-func toggle_actor_a_object() -> void:
-	if actor_a > 0:
-		if actor_a_loop > 0:
-			last_instance = actor_a_loop
-			actor_a_loop = 0
-		manager.destroy_audio_object(actor_a)
-		actor_a = 0
-		return
-	actor_a = manager.create_audio_object()
-	if actor_a <= 0:
-		return
-	manager.set_object_selector(actor_a, "Surface", actor_a_surface)
-	manager.set_object_parameter(actor_a, "Speed", actor_a_speed)
-	manager.set_object_importance(actor_a, actor_a_bias)
-
-func on_stopped() -> void:
-	if actor_a_loop > 0:
-		last_instance = actor_a_loop
-		actor_a_loop = 0
-
-func has_actor_a() -> bool:
-	return actor_a > 0
-
-func get_instance_status_text() -> String:
-	if last_instance <= 0:
-		return "-"
-	var instance_state: Dictionary = manager.instance_status(last_instance)
-	var text := str(instance_state.get("state", "unknown"))
-	if instance_state.has("reason"):
-		text += " (" + str(instance_state.get("reason")) + ")"
-	return text
-
-func _post_footstep(object_id: int, emitter_node: KokoroAudioEmitter3D) -> void:
-	if object_id <= 0:
-		return
-	last_instance = manager.post_event("SFX.Footstep", object_id, emitter_node.get_emitter_id())
+	var next := actor_a_bias - 40 if actor_a_bias > -40 else 40
+	if manager.set_object_importance(actor_a, next):
+		actor_a_bias = next
