@@ -1,8 +1,12 @@
 extends RefCounted
 
+const MAX_BARRIERS := 4
+## Effective low, mid and high pressure gains from the last successful submission.
+var gain := Vector3.ONE
+
 ## Call during a physics tick. The mask should contain acoustic barriers only.
 ## Return the number of obstructed rays, or -1 if submission failed.
-static func update(manager: KokoroAudioManager, space: PhysicsDirectSpaceState3D,
+func update(manager: KokoroAudioManager, space: PhysicsDirectSpaceState3D,
 		id: int, slot: int, ear: Vector3, source: Vector3, mask: int, radius := 0.15, diffraction := Vector3.ZERO) -> int:
 	var clock := manager.stats()
 	var direction := ear.direction_to(source)
@@ -19,14 +23,28 @@ static func update(manager: KokoroAudioManager, space: PhysicsDirectSpaceState3D
 		var hit := space.intersect_ray(ray)
 		if hit.is_empty():
 			continue
-		var material: Variant = hit.collider.get_meta("transmission", Vector3.ZERO)
-		if not material is Vector3 or not material.is_finite() or material != material.clamp(Vector3.ZERO, Vector3.ONE):
-			return -1
-		sum += material
+		# A transmitting panel can hide another wall. Count each body once,
+		# and keep the number of physics queries per ray bounded.
+		var crossed: Array[RID] = []
+		var transmission := Vector3.ONE
+		while not hit.is_empty():
+			var material: Variant = hit.collider.get_meta("transmission", Vector3.ZERO)
+			if not material is Vector3 or not material.is_finite() or material != material.clamp(Vector3.ZERO, Vector3.ONE):
+				return -1
+			transmission *= material
+			crossed.append(hit.rid)
+			if crossed.size() == MAX_BARRIERS or transmission.max(diffraction) == diffraction:
+				break
+			ray.exclude = crossed
+			hit = space.intersect_ray(ray)
+		# Later barriers can only reduce the straight path. Once diffraction
+		# dominates all three bands there is no need for another query.
+		sum += transmission.max(diffraction)
 		hits += 1
-	# Use the stronger path in each band. Do not add two copies of the source.
-	var bands := (sum / maxf(hits, 1)).max(diffraction)
+	var bands := sum / maxf(hits, 1)
+	var blocked := hits / 5.0
 	if not manager.set_emitter_propagation(id, slot, clock.sample_position,
-			int(clock.sample_rate / 5.0), hits / 5.0, bands):
+			int(clock.sample_rate / 5.0), blocked, bands):
 		return -1
+	gain = Vector3.ONE.lerp(bands,blocked)
 	return hits

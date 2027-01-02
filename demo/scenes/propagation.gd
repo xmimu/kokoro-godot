@@ -6,18 +6,19 @@ const BANDS := [Vector3(0.85,0.35,0.10), Vector3(0.25,0.07,0.01), Vector3(0.96,0
 const COLORS := [Color("c6773c"), Color("455264"), Color("65a99c")]
 var material := 0
 var closed := false
+var radio_probe := Rays.new()
 var hits := 0
 var loop := 0
 var motor := 0
 var travel := 1.0
-var car_rays := 0.0
+var car_probe := Rays.new()
 var car_hits := 0
 const SPEED := 27.78
 const START := 42.0
-var footsteps := 0.0
 var wet := true
 var zones := []
 var portals := []
+var panel_portals := []
 var bend := 0.0
 var last_rays := -1.0
 @onready var player: CharacterBody3D = $Player
@@ -35,6 +36,7 @@ func _begin() -> void:
 	for i in 3:
 		portals.append({"a":i,"b":i+1,"center":Vector3(0,1.25,3-6*i),
 			"extent":Vector3(1.15,1.25,0),"open":1.0})
+	panel_portals = portals.duplicate(true)
 	# Bake the booth's image reflections once. Align the other returns to the FFT partition.
 	var rate := int(AudioServer.get_mix_rate())
 	var ir := AudioManager.bake_room(Vector3(6.2,3.3,6), Vector3(3.1,1.38,3.1), Vector3(3.1,1.55,4.0),
@@ -87,10 +89,6 @@ func _physics_process(delta: float) -> void:
 	player.velocity = player.basis * dir * 4.5
 	player.move_and_slide()
 	$Player/Camera/Listener.velocity = player.get_real_velocity()
-	footsteps += player.get_position_delta().length()
-	if footsteps > 1.85:
-		footsteps = 0.0
-		AudioManager.play_event_at("Walk.footstep",player.position-Vector3.UP*0.7)
 	var door: StaticBody3D = $Station.door
 	if closed and absf(player.position.z+3.0) < 0.52 and absf(player.position.x)<1.55:
 		closed = false
@@ -105,31 +103,39 @@ func _physics_process(delta: float) -> void:
 		portals[1].open = aperture
 		portals[1].center.x = -1.15*(1.0-aperture)
 		portals[1].extent.x = maxf(0.001,1.15*aperture)
+		panel_portals[1].open = 1.0-aperture
+		panel_portals[1].center.x = 1.15*aperture
+		panel_portals[1].extent.x = maxf(0.001,1.15*(1.0-aperture))
 		var path := AudioManager.portal_path(portals,room,camera.global_position,3,$Source.global_position)
 		bend = path.get("excess_seconds",0.0)
 		var bands: Vector3 = path.get("bands",Vector3.ZERO) if bend > 0.000001 else Vector3.ZERO
-		hits = Rays.update(AudioManager,get_world_3d().direct_space_state,$Feed.get_emitter_id(),
+		hits = radio_probe.update(AudioManager,get_world_3d().direct_space_state,$Feed.get_emitter_id(),
 			0,camera.global_position,$Source.global_position,2,0.22,bands)
 		# Keep material transmission at the true source when the opening closes.
 		var apparent: Vector3 = path.get("apparent",$Source.global_position)
 		$Feed.global_position = $Source.global_position.lerp(apparent,clampf(hits/5.0,0,1)*bands.y**0.25)
 	if motor:
 		$Car.position.x += travel*SPEED*delta
-		car_rays -= delta
 		if absf($Car.position.x) >= START:
 			_stop_car()
-		elif car_rays <= 0:
+		else:
 			_car_occlusion(room)
 
 func _car_occlusion(room: int) -> void:
-	car_rays = 0.03
 	var bands := Vector3.ZERO
-	if room != 0:
+	if room == 1 or (room >= 2 and portals[1].open > 0):
 		# At the jamb the path approaches unity even while the thick wall still
 		# blocks all five rays. Keep the moving emitter at its true Doppler position.
 		var path := AudioManager.portal_path(portals,room,camera.global_position,0,$Car.global_position)
 		bands = path.get("bands",Vector3.ZERO)
-	car_hits = Rays.update(AudioManager,get_world_3d().direct_space_state,$Car.get_emitter_id(),
+	if room >= 2 and panel_portals[1].open > 0:
+		# The covered part still transmits via the outer doorway. Each path
+		# includes its area fraction in power, so combine the two in power.
+		var panel := AudioManager.portal_path(panel_portals,room,camera.global_position,0,$Car.global_position)
+		var through: Vector3 = panel.get("bands",Vector3.ZERO) * BANDS[material]
+		var power := bands*bands + through*through
+		bands = Vector3(sqrt(power.x),sqrt(power.y),sqrt(power.z))
+	car_hits = car_probe.update(AudioManager,get_world_3d().direct_space_state,$Car.get_emitter_id(),
 		0,camera.global_position,$Car.global_position,2,0.22,bands)
 
 func _stop_car() -> void:
@@ -150,7 +156,6 @@ func _drive() -> void:
 	if motor:
 		$Car.show()
 		AudioManager.probe_motion(motor)
-		car_rays = 0.0
 	else:
 		_stop_car()
 
@@ -181,8 +186,8 @@ func _summary(_stats: Dictionary) -> String:
 	if motor:
 		var motion := AudioManager.motion_sample()
 		var pitch: float = motion.get("pitch",1.0)
-		return "%s      汽车 100 km/h      %s      多普勒 ×%.3f      遮挡 %d/5" % [
-			area,"接近" if ($Car.position.x-player.position.x)*travel<0 else "远离",pitch,car_hits]
+		return "%s      汽车 100 km/h      %s      多普勒 ×%.3f      遮挡 %d/5      中频透射 %d%%" % [
+			area,"接近" if ($Car.position.x-player.position.x)*travel<0 else "远离",pitch,car_hits,roundi(car_probe.gain.y*100)]
 	return "%s      电台 %s   ·   %.1f m      %s门 %s      遮挡 %d/5      环境反射 %s" % [
 		area,"开" if loop else "关",camera.global_position.distance_to($Source.global_position),
 		MATERIALS[material],"关" if closed else "开",hits,"开" if wet else "关"]

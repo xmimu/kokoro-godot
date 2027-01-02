@@ -603,21 +603,30 @@ func _check_spatial_mix(scene: Node, manager: KokoroAudioManager) -> bool:
 	ok = manager.set_emitter_motion(id, Vector3(0, 0, -2), Vector3(0, 0, 2)) and ok
 	var barrier := StaticBody3D.new()
 	barrier.collision_layer = 1 << 30
-	barrier.position = Vector3(0, 0, -1)
+	barrier.position = Vector3(0, 0, -0.6)
 	barrier.set_meta("transmission", Vector3(0.85, 0.35, 0.1))
 	var shape := CollisionShape3D.new()
 	shape.shape = BoxShape3D.new()
+	shape.shape.size = Vector3(1,1,0.15)
 	barrier.add_child(shape)
 	scene.add_child(barrier)
-	var rays := preload("res://scripts/propagation.gd")
+	var wall := barrier.duplicate() as StaticBody3D
+	wall.position.z = -1.4
+	wall.set_meta("transmission",Vector3(0.18,0.04,0.01))
+	scene.add_child(wall)
+	var rays := preload("res://scripts/propagation.gd").new()
 	await scene.get_tree().physics_frame
 	var closed := rays.update(manager, barrier.get_world_3d().direct_space_state, id, 0, Vector3.ZERO, Vector3(0,0,-2), 1 << 30)
+	var through := rays.gain
 	barrier.position.x = 4
+	wall.position.x = 4
 	await scene.get_tree().physics_frame
 	var opened := rays.update(manager, barrier.get_world_3d().direct_space_state, id, 0, Vector3.ZERO, Vector3(0,0,-2), 1 << 30)
-	print("[SMOKE] wall rays=", closed, " open=", opened)
-	ok = closed == 5 and opened == 0 and ok
+	print("[SMOKE] wall rays=", closed, " through both=", through, " open=", opened)
+	ok = closed == 5 and through.is_equal_approx(Vector3(0.153,0.014,0.001)) and ok
+	ok = opened == 0 and rays.gain == Vector3.ONE and ok
 	barrier.queue_free()
+	wall.queue_free()
 	ok = manager.set_emitter_occlusion(id, 1, manager.stats().sample_position, 1.0) and ok
 	ok = manager.set_emitter_occlusion_filtered(id, 0, manager.stats().sample_position, 0.2, 1200.0) and ok
 	var instance := manager.post_event(step.event_name, scene.object_demo.actor_a, id)

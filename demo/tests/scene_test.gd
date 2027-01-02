@@ -153,21 +153,18 @@ func _ready() -> void:
 		var recede := AudioManager.motion_sample()
 		# At 2.1 s we have crossed the 1.86 s loop seam, with only the car on SFX.
 		var loop_peak := await Probe.peak_over_window(get_tree(),AudioManager,"SFX",0.18)
-		# The last footstep can start in the same audio block. Count only Walk.engine.
-		var engine_event := 0
-		var starts := {}
+		var starts := 0
 		for row in AudioManager.read_trace(drive_trace):
 			if row.kind == "Started":
-				starts[row.event_id] = starts.get(row.event_id, 0) + 1
-				if row.voice == engine_voice:
-					engine_event = row.event_id
+				starts += 1
+				_check(row.voice == engine_voice,"only the engine starts in the courtyard")
 		AudioManager.unsubscribe_trace(drive_trace)
 		_check(engine_voice > 0 and approach.get("voice") == engine_voice and recede.get("voice") == engine_voice
-			and engine_event > 0 and starts[engine_event] == 1 and loop_peak > 0,
+			and starts == 1 and loop_peak > 0,
 			"one continuous engine voice across the loop seam")
 		print("[SCENES] car pitch=", approach.get("pitch",0), " -> ", recede.get("pitch",0),
 			" peak=", motor_peak, " loop_peak=", loop_peak, " blocked_rays=", worst_hits,
-			" engine_starts=", starts.get(engine_event,0))
+			" engine_starts=", starts)
 		_check(approach.get("pitch",0)>1.04 and recede.get("pitch",2)<0.96 and motor_peak>0,"real Doppler pass")
 		await get_tree().create_timer(1.07).timeout
 		_check(station.motor==0 and not station.get_node("Car").visible,"car cleared")

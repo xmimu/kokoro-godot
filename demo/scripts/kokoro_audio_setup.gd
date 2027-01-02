@@ -120,10 +120,8 @@ func add_walk(manager: KokoroAudioManager) -> void:
 	motor.fade_in_ms = 90
 	motor.fade_out_ms = 90
 	manager.add_event(motor)
-	for clip in ["footstep", "shoot_01"]:
-		var event := _make_event("Walk." + clip, ["res://audio/" + clip + ".wav"],
-			"SFX", false, true, 0, PackedFloat32Array(), 0.22 if clip == "footstep" else 0.6, 1.0, 4, true)
-		manager.add_event(event)
+	manager.add_event(_make_event("Walk.shoot_01", ["res://audio/shoot_01.wav"],
+		"SFX", false, true, 0, PackedFloat32Array(), 0.6, 1.0, 4, true))
 
 func add_garden(manager: KokoroAudioManager, clip := "res://audio/fire.wav", gain := 0.29) -> void:
 	var garden_event := _make_event(

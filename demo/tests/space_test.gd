@@ -158,8 +158,43 @@ func _station() -> void:
 	_check(scene.closed and scene.hits==5,"door blocks the radio")
 	_press(KEY_E)
 	await _wait(0.65)
+	var plays: int = AudioManager.stats().total_plays
 	await _walk(KEY_W,0.8)
 	_check(scene.player.position.z < -3 and scene.loop>0,"walk into gallery")
+	_check(AudioManager.stats().total_plays == plays,"silent footsteps in the station")
+	_press(KEY_R)
+	_press(KEY_E)
+	_press(KEY_M)
+	_press(KEY_M)
+	await _wait(0.75)
+	_check(scene.closed and scene.portals[1].open == 0 and scene.material == 2,"closed curtain")
+	await _curtain_pass()
+
+func _curtain_pass() -> void:
+	_press(KEY_V)
+	var first := -1.0
+	var previous := -1.0
+	var peak := 0.0
+	var largest_step := 0.0
+	var full_cover := true
+	var pass_timer := get_tree().create_timer(3.5)
+	while scene.motor and pass_timer.time_left > 0:
+		await get_tree().physics_frame
+		if not scene.motor or (scene.car_hits == 0 and first < 0):
+			continue
+		full_cover = full_cover and scene.car_hits == 5
+		var mid: float = scene.car_probe.gain.y
+		if first < 0:
+			first = mid
+		else:
+			largest_step = maxf(largest_step,absf(mid-previous))
+		previous = mid
+		peak = maxf(peak,mid)
+	print("[SPACES] gallery curtain peak=",peak," largest_step=",largest_step)
+	_check(not scene.motor and full_cover and is_equal_approx(peak,scene.BANDS[2].y),
+		"all rays remain blocked and the curtain sets the peak")
+	_check(maxf(first,previous) < peak*0.5 and largest_step < 0.15,
+		"continuous rise and fall through the closed curtain")
 
 func _fires() -> void:
 	var stats := AudioManager.stats()
