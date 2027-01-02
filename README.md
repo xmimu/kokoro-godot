@@ -20,7 +20,17 @@
 
 从 [v0.7.0 发布页](https://github.com/xmimu/kokoro-godot/releases/tag/v0.7.0) 下载 `kokoro-godot-0.7.0.zip`，将其中的 `addons/kokoro/` 解压到 Godot 4.5+ 项目根目录。按[接入指南](docs/GODOT.md#3-设置-autoload)添加 `AudioManager`。插件包包含 Windows 和 Linux x86_64 动态库，以及 macOS 通用动态库。
 
-要直接试玩，请从同一发布页下载 `kokoro-godot-demo-0.7.0.zip`，解压后用 Godot 打开 `demo/project.godot`。用 F1–F9 切换场景，Esc 返回菜单。两份 ZIP 都可以用 `SHA256SUMS` 校验。
+## 试玩 Demo
+
+在 [v0.7.0 发布页](https://github.com/xmimu/kokoro-godot/releases/tag/v0.7.0) 选择对应的 ZIP，完整解压后即可运行，无需安装 Godot。
+
+| 平台 | 下载 | 启动文件 |
+| --- | --- | --- |
+| Windows x86_64 | [Windows 版](https://github.com/xmimu/kokoro-godot/releases/download/v0.7.0/kokoro-godot-demo-0.7.0-windows-x86_64.zip) | `Kokoro.exe` |
+| Linux x86_64 | [Linux 版](https://github.com/xmimu/kokoro-godot/releases/download/v0.7.0/kokoro-godot-demo-0.7.0-linux-x86_64.zip) | `./Kokoro.x86_64` |
+| macOS Apple 芯片和 Intel | [macOS 通用版](https://github.com/xmimu/kokoro-godot/releases/download/v0.7.0/kokoro-godot-demo-0.7.0-macos-universal.zip) | `Kokoro.app`（临时签名，未经 Apple 公证） |
+
+用 F1–F9 切换场景，Esc 返回菜单，C 查看署名。要修改场景或自行导出，下载 [Demo 工程](https://github.com/xmimu/kokoro-godot/releases/download/v0.7.0/kokoro-godot-demo-0.7.0.zip)，用 Godot 打开 `demo/project.godot`。所有 ZIP 均可用发布页的 `SHA256SUMS` 校验。
 
 ## 从源码构建
 

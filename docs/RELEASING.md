@@ -142,7 +142,16 @@ addons/kokoro/
 - 动态库由目标平台分别构建。macOS 分发建议合并为 universal 二进制并按需签名和公证。
 - 默认动态库包含 [Viking v2 T](GODOT.md#内置-viking-v2-t)。构建脚本在同步前检查数据集 DOI 和许可链接。保留 `THIRD_PARTY_NOTICES.txt`，将其内容加入产品第三方声明，或通过 `AudioManager.builtin_hrtf_notice()` 展示相同内容。导出 Demo 后运行 `-- --scene-test` 检查九个场景能否切换，再运行 `-- --smoke-test` 核对 PCK 中的文件。按 `C` 可查看全文。
 - 用发布提交中的 `demo/`、同一份插件和 `demo/LICENSE.txt` 生成独立的 Demo ZIP。预置 `demo/.godot/extension_list.cfg`，内容为 `res://addons/kokoro/kokoro.gdextension`。
-- 发布时附上覆盖两个 ZIP 的 `SHA256SUMS`。在干净目录解压，分别验证插件和 Demo 的首次导入与冒烟测试。
+- 在干净目录解压并验证插件和 Demo 工程的首次导入与冒烟测试。从同一份 Demo 工程导出三个独立试玩包，确保 `demo/project.godot` 中的版本号与标签一致。使用 Godot 4.7.2 和同版本的官方模板，先执行 `godot --headless --path demo --import`。在各自的目标系统上用绝对路径指定输出文件，例如：
+
+  ```bash
+  godot --headless --path demo --export-release "Windows Desktop" "$PWD/Kokoro.exe"
+  godot --headless --path demo --export-release Linux "$PWD/Kokoro.x86_64"
+  godot --headless --path demo --export-release macOS "$PWD/Kokoro.app"
+  ```
+
+- 试玩 ZIP 文件名在工程包版本号后追加 `-windows-x86_64`、`-linux-x86_64` 或 `-macos-universal`。保留导出的 PCK、对应动态库、可执行权限、项目与依赖许可、Godot 许可及第三方声明、音频来源和数据署名。macOS 校验应用和扩展的双架构与签名，并在发布页注明公证状态。
+- 在对应系统解压各试玩包，对启动文件分别运行 `--headless --audio-driver Dummy --max-fps 60 --quit-after 2400 -- --smoke-test`、`--scene-test` 和 `--space-test`（只替换最后一个参数）。核对退出码、PASS 标记和错误日志。发布时附上覆盖插件、工程与三个试玩包的 `SHA256SUMS`。
 - 面向 Godot Asset Library 发布时，将 `addons/kokoro/` 作为 zip 的根目录结构打包。
 
 ## 混音自动化与空间档位复测
