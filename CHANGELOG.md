@@ -1,6 +1,10 @@
 # Kokoro Godot 变更记录
 
-## 未发布 · 0.7 音乐与容器
+## 0.7.0（2027-01-02）
+
+配套 [Kokoro 0.7.0](https://github.com/xmimu/kokoro/releases/tag/v0.7.0)。从 0.6.1 升级时，请整体替换 `addons/kokoro/` 并更新脚本与资源。
+
+### 空间传播、交互音乐与 Demo
 
 - 新增 [`update_emitter_propagation`](docs/GODOT.md#材质与过期) 和 `audio_sample_position`。电台和车辆共用 Kokoro 核心的多层透射、门扇与开口绕射求解。Godot 提供碰撞结果与场景数据。
 - F5 回声站移除行走脚步声。修复走廊关门后汽车经过时的音色突变，叠加计算直达路径穿过的多层材质，按门扇覆盖面积计算透射与门洞绕射。HUD 增加中频透射百分比。
@@ -12,17 +16,17 @@
 - Tempo Map 支持分段变速、拍数变化和 Beat / Bar 量化。追踪包含父子 ID、同步组、有效目标和延期原因。新增 Music 日志分类。
 - 新增 [F9 交互音乐《夜航》](docs/GODOT.md#音乐与容器)，包含两段原创合成器旋律、独立鼓轨和铃音。可看波形、调节分轨、按小节换段、按拍插入铃音。F1 保留海浪流式播放和随机音效。
 
-## 未发布 · 0.7 前置 B
+### 日志与追踪
 
 - 主线程分批处理错误、警告和可选详细日志。可按分类过滤，重复项按窗口汇总，脚本捕获与控制台输出彼此独立。
 - 游戏轮询、录制与分析器各用独立缓冲。录制前调用 `subscribe_trace`，导出改用 `export_voice_trace(path, id)`。写入失败可以更换路径重试。
 - F3 同帧脚步与自动化测试已更新，见[日志](docs/GODOT.md#结构化日志)和[追踪接入](docs/GODOT.md#播放诊断和导出)。
 
-## 未发布 · 0.7 前置 A
+### 游戏输入与混音
 
 - 全局、对象与实例使用 Parameter，选片条件统一为 Selector。通过 `KokoroSelectorRequirement` 和 `KokoroParameterMapping` 资源编辑复合条件与参数曲线。
 - 新增 `post_event_with_inputs` 和 `schedule_instance_with_inputs`，单次覆盖不改写对象。混音层接口统一为 `push_mix_layer`、`set_mix_layer_weight`、`pop_mix_layer`。
-- 资源字段和方法名有变更。请同步使用开发版动态库、脚本和资源，详见[集成指南](docs/GODOT.md#对象预约与混音接口)。
+- 资源字段和方法名有变更。请同步使用 0.7.0 动态库、脚本和资源，详见[集成指南](docs/GODOT.md#对象预约与混音接口)。
 
 ## 0.6.1（2027-01-01）
 

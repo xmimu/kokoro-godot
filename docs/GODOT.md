@@ -2,7 +2,7 @@
 
 Kokoro 将 Godot 作为第一个官方宿主，但核心运行时完全独立。Godot 侧只负责场景、输入、节点生命周期与 `AudioServer` 输出回调；音频事件、Voice、Mixer、DSP 与空间化都在 Rust Runtime 内完成。
 
-本指南使用 0.7 开发版接口。请配套构建插件、脚本与资源。已发布的 0.6.1 对应[当时的接入指南](https://github.com/xmimu/kokoro-godot/blob/v0.6.1/docs/GODOT.md)。
+本指南使用 0.7.0 接口。请配套更新[插件和 Demo](https://github.com/xmimu/kokoro-godot/releases/tag/v0.7.0)、脚本与资源。已发布的 0.6.1 对应[当时的接入指南](https://github.com/xmimu/kokoro-godot/blob/v0.6.1/docs/GODOT.md)。
 
 ---
 

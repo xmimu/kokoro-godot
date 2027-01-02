@@ -10,15 +10,17 @@
 - `docs/MIGRATION.md`：从核心仓库内嵌适配层迁移到本仓库的说明
 - `docs/RELEASING.md`：版本兼容、构建产物与发布流程
 
-## 当前开发版
+## Kokoro Godot 0.7.0
 
-0.7 前置 A 已更新 [Parameter、Selector 与 Mix Layer](docs/GODOT.md#对象预约与混音接口)。前置 B 增加[结构化日志](docs/GODOT.md#结构化日志)和[独立追踪订阅](docs/GODOT.md#播放诊断和导出)。[音乐与容器](docs/GODOT.md#音乐与容器)支持多轨、参数混合、节拍量化、段落和 Stinger。运行本仓库的 Demo 时请用当前源码构建插件。下面的发布包与 0.6.1 对应。
+[F9《夜航》](docs/GODOT.md#音乐与容器)随飞行速度改变鼓点，跨区时按小节切换段落，按空格可在下一拍加入铃音。[F5 回声站](docs/GODOT.md#材质与过期)演示门洞绕射、多层材质透射和行驶中的汽车声。
+
+从 0.6.1 升级时，请整体替换 `addons/kokoro/`，并同步更新脚本与资源。本版调整了 [Parameter、Selector 与 Mix Layer](docs/GODOT.md#对象预约与混音接口)，新增[结构化日志](docs/GODOT.md#结构化日志)和[独立追踪订阅](docs/GODOT.md#播放诊断和导出)。
 
 ## 安装插件
 
-从 [v0.6.1 发布页](https://github.com/xmimu/kokoro-godot/releases/tag/v0.6.1) 下载 `kokoro-godot-0.6.1.zip`，将其中的 `addons/kokoro/` 解压到 Godot 4.5+ 项目根目录。按[接入指南](docs/GODOT.md#3-设置-autoload)添加 `AudioManager`。插件包包含 Windows 和 Linux x86_64 动态库，以及 macOS 通用动态库。
+从 [v0.7.0 发布页](https://github.com/xmimu/kokoro-godot/releases/tag/v0.7.0) 下载 `kokoro-godot-0.7.0.zip`，将其中的 `addons/kokoro/` 解压到 Godot 4.5+ 项目根目录。按[接入指南](docs/GODOT.md#3-设置-autoload)添加 `AudioManager`。插件包包含 Windows 和 Linux x86_64 动态库，以及 macOS 通用动态库。
 
-要直接试玩，请从同一发布页下载 `kokoro-godot-demo-0.6.1.zip`，解压后用 Godot 打开 `demo/project.godot`。用 F1–F8 切换场景，Esc 返回菜单。两份 ZIP 都可以用 `SHA256SUMS` 校验。
+要直接试玩，请从同一发布页下载 `kokoro-godot-demo-0.7.0.zip`，解压后用 Godot 打开 `demo/project.godot`。用 F1–F9 切换场景，Esc 返回菜单。两份 ZIP 都可以用 `SHA256SUMS` 校验。
 
 ## 从源码构建
 

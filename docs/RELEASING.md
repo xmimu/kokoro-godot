@@ -27,8 +27,9 @@
 | 0.7 前置 B（开发版） | 核心 commit `3b499dbde38f26e6da3010f8cc36cc7bc0f5e2ad` | macOS arm64 Godot 4.7.2，Dummy 44.1 kHz。Demo 与 macOS 导出应用均通过冒烟和八场景切换，覆盖[日志过滤和独立订阅](GODOT.md#结构化日志)、导出失败保留数据以及场景重启时的会话隔离 |
 | 0.7 音乐与容器（开发版） | 核心 commit `11a1bbabb4918766a1a4b599e2432293f977fb7c` | Godot 4.7.2、macOS arm64、Dummy 44.1 kHz。[音乐与容器复测](#07-音乐与容器复测)覆盖 F9《夜航》的同步组、参数混合、段落、Stinger 和停止 |
 | 0.7 空间传播（开发版） | 核心 commit `e9e71b8f86e27c7b6c03537bee9ea9a54c2e3f74` | Godot 4.7.2、macOS arm64。CoreAudio 48 kHz 工程和 Dummy 44.1 kHz 导出包通过[空间传播复测](#07-空间传播复测) |
+| 0.7.0 | 核心 commit `82278287b849b4ae3d30154ee913fe4a0d737263` | [v0.7.0](https://github.com/xmimu/kokoro-godot/releases/tag/v0.7.0) 配套 [Kokoro 0.7.0](https://github.com/xmimu/kokoro/releases/tag/v0.7.0)，包含交互音乐、空间传播、游戏输入与混音接口、日志及追踪。 |
 
-- 适配器和核心的包版本暂时保留 `0.6.1`。开发版已更新游戏输入、混音、诊断和音乐接口。以 `Cargo.toml` 的 `rev` 和 `Cargo.lock` 为准，升级时同步更新本表。当前 10 个核心依赖均指向同一提交。
+- 升级时同步更新 `Cargo.toml` 的 `rev`、`Cargo.lock` 和本表。所有 Kokoro 依赖应指向同一提交。
 - `7e55d82` 集成时的 Windows Release DLL SHA-256 为 `960abe2535630f5a8d8ff9ad25725755ceeead057e7bc36c45b9209e84665a41`。当时已对本地 ZIP 解包复测。
 - `cefaeec` 本地联调的 Windows Release DLL SHA-256 为 `b2f92563a6914c647a3c23e6f12fb89861e92af777b5514f8cdb116cddd88aaa`。
 - `5ea9c45` 本地联调的 Windows Release DLL SHA-256 为 `fc6382bfd1e76209e7ea5045128b07c9afec1abc931695f59dda05dfda99d17f`。构建、插件和 Demo 三处一致。Debug / Release 各 3 项单测通过，严格 Clippy、rustdoc、fmt 和 Rust 1.94.1 检查通过。四次冒烟均为 44100 Hz，丢命令、丢通知和流欠载为 0。本轮未生成发布包，未跑远程 CI、macOS CoreAudio、设备长测或实测 HRIR 听评。Windows 首次导入需注意[扩展清单](GODOT.md#方式-a使用-demo-工程)。
